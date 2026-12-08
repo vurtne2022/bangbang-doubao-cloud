@@ -244,14 +244,21 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         <label>访问令牌 Token</label>
         <input type="text" id="tok" placeholder="粘贴配对令牌">
       </div>
+      <div class="row" id="linkRow" style="margin-top:10px;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">当前链路</span>
+        <span id="linkNow" style="font-size:13px;font-weight:600;flex:1;min-width:120px">—</span>
+        <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:13px;flex:0 0 auto;color:var(--muted)">
+          <input type="checkbox" id="autoSw" style="width:auto;margin:0"> 自动切换
+        </label>
+      </div>
       <div class="row conn-btns" id="connBtns" style="margin-top:12px">
         <button class="primary" id="btnSave">保存并连接</button>
         <button class="ghost" id="btnTest">测试连接</button>
         <button class="ghost" id="btnScan">扫码配置</button>
-        <button class="ghost" id="btnLan">局域网直连</button>
+        <button class="ghost" id="btnLan">重新探测网络</button>
       </div>
       <div class="note" id="connNote">扫码配置：扫码电脑端「帮帮豆包」显示的二维码，自动填入地址和令牌。也可手动填写。</div>
-      <div class="note" id="lanHint">「局域网直连」：手机和电脑连同一个 WiFi 时点它，自动寻找电脑走内网，速度更快。</div>
+      <div class="note" id="lanHint">自动切换开启时：连同一个 WiFi 会自动走局域网（更快、不耗流量），离开 WiFi 自动回落云主机，不用手动改地址。</div>
     </section>
 
     <!-- 对话 -->
@@ -407,6 +414,14 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   var server = localStorage.getItem('db_server') || '';
   var token  = localStorage.getItem('db_token')  || '';
   var sharecode = localStorage.getItem('db_sharecode') || '';
+  // 双链路：wanBase=云主机中转，lanBase=局域网直连。autoSwitch 开启时按「能不能通」自动择优。
+  var wanBase = localStorage.getItem('db_wan') || '';
+  var lanBase = localStorage.getItem('db_lan') || '';
+  var autoSwitch = localStorage.getItem('db_auto') !== '0';
+  var _LAN_RE = /^http://////(192//.168//.|10//.|172//.(1[6-9]|2//d|3[01])//.)/i;
+  var linkKind = _LAN_RE.test(server) ? 'lan' : 'wan';
+  if(linkKind==='lan' && !lanBase) lanBase = server;
+  if(linkKind==='wan' && !wanBase) wanBase = server;
   // 云主机网关要求每个请求都带 sharecode，缺了会返回 403 HTML。
   // 这里内置一份当前部署的 sharecode 作为兜底：手填地址只填域名也能连上。
   var DEFAULT_SHARECODE = '';
@@ -447,6 +462,118 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   function base(){server=normalizeServer(server);return server;}
   function extraQuery(){return sharecode?('&sharecode='+encodeURIComponent(sharecode)):'';}
   function url(path){return base()+path+(path.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(token)+extraQuery();}
+
+  // ================= 双链路：WiFi 直连 <-> 云主机中转 =================
+  // 规则：同一个 WiFi 下优先走局域网（快、省流量、不经云端）；离开 WiFi 自动回落云主机。
+  function isLanAddr(b){ return _LAN_RE.test(String(b||'')); }
+  function saveBase(k,v){ try{localStorage.setItem(k,v);}catch(e){} }
+
+  // 轻量探活：只打 /healthz，1.x 秒没回应就当不通（不会拖住界面）
+  function pingBase(b, ms){
+    return new Promise(function(res){
+      if(!b){res(false);return;}
+      var done=false;
+      var t=setTimeout(function(){ if(!done){done=true;res(false);} }, ms||1600);
+      fetch(b+'/healthz?_='+Date.now(), {cache:'no-store'}).then(function(r){
+        if(!done){done=true;clearTimeout(t);res(!!r.ok);}
+      }).catch(function(){ if(!done){done=true;clearTimeout(t);res(false);} });
+    });
+  }
+
+  function linkLabel(){
+    if(!server) return '未连接';
+    if(linkKind==='lan'){
+      var host=server.replace(/^https?:\/\//,'').replace(/\/.*$/,'');
+      return 'WiFi 直连 · '+host;
+    }
+    return '云主机中转';
+  }
+
+  function renderLink(){
+    try{
+      var el=$('linkNow');
+      if(el){ el.textContent=linkLabel(); el.style.color=(linkKind==='lan')?'var(--ok)':''; }
+      var cb=$('autoSw'); if(cb) cb.checked=!!autoSwitch;
+    }catch(e){}
+  }
+
+  // 切链路：同时把候选地址记到对应的槽位，下次开机直接复用
+  function useLink(kind, addr, quiet){
+    if(!addr) return false;
+    if(kind==='lan'){ lanBase=addr; saveBase('db_lan', addr); }
+    else            { wanBase=addr; saveBase('db_wan', addr); }
+    var changed = (linkKind!==kind) || (server!==addr);
+    linkKind=kind; server=addr;
+    saveBase('db_server', addr);
+    try{$('srv').value=addr;}catch(e){}
+    renderLink();
+    if(changed && !quiet){
+      if(kind==='lan') toast('已切到 WiFi 直连：'+addr.replace(/^https?:\/\//,''));
+      else toast('已切到云主机中转');
+    }
+    return changed;
+  }
+
+  // 经云端问「电脑现在有哪些局域网 IP」，再逐个探活，返回第一个通的 address
+  function findLan(cb){
+    var via = wanBase || (isLanAddr(server) ? '' : server);
+    if(!via){ cb(null); return; }
+    var q='?token='+encodeURIComponent(token)+extraQuery();
+    fetch(via+'/api/localip'+q, {cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+      var ips=(j.ips||[]).map(function(x){return x.ip;}).filter(Boolean);
+      var port=j.port||8787;
+      if(!ips.length){ cb(null); return; }
+      var i=0;
+      (function next(){
+        if(i>=ips.length){ cb(null); return; }
+        var b='http://'+ips[i++]+':'+port;
+        pingBase(b,1500).then(function(ok){ if(ok){ cb(b); } else { next(); } });
+      })();
+    }).catch(function(){ cb(null); });
+  }
+
+  var _lanFail=0, _probing=false, _lastLanTry=0, _autoTimer=null;
+
+  // 后台心跳：12 秒一次。走局域网时确认还活着；走云主机时找机会切到局域网。
+  function autoTick(){
+    if(!autoSwitch || _probing) return;
+    if(linkKind==='lan'){
+      if(!lanBase) return;
+      _probing=true;
+      pingBase(lanBase, 2000).then(function(ok){
+        _probing=false;
+        if(ok){ _lanFail=0; return; }
+        _lanFail++;
+        if(_lanFail>=2 && wanBase){   // 连续两次不通才回落，避免一次抖动就切走
+          _lanFail=0;
+          useLink('wan', wanBase);
+        }
+      });
+      return;
+    }
+    // 当前在云主机：最多每 25 秒探一次局域网
+    if(Date.now()-_lastLanTry < 25000) return;
+    _lastLanTry=Date.now();
+    _probing=true;
+    var done=function(b){
+      _probing=false;
+      if(b && autoSwitch && linkKind!=='lan') useLink('lan', b);
+    };
+    if(lanBase){
+      pingBase(lanBase, 1200).then(function(ok){
+        if(ok){ done(lanBase); }
+        else { lanBase=''; saveBase('db_lan',''); findLan(done); }   // IP 变了（DHCP），重新问
+      });
+    }else{
+      findLan(done);
+    }
+  }
+
+  function autoLoopStart(){
+    if(_autoTimer) clearInterval(_autoTimer);
+    _autoTimer=setInterval(autoTick, 12000);
+    setTimeout(autoTick, 1500);
+  }
   function setDot(on){var d=$('dot');d.className='dot '+(on?'on':'off');}
   function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 
@@ -506,12 +633,25 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     opts=opts||{};
     var init={method:opts.method||'GET',headers:{'X-Token':token}};
     if(opts.body){init.headers['Content-Type']='application/json';init.body=JSON.stringify(opts.body);}
-    return fetch(url(path),init).then(function(r){
-      return r.text().then(function(t){
-        var j;try{j=JSON.parse(t);}catch(e){throw new Error('HTTP '+r.status+' 非JSON响应');}
-        if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
-        return j;
+    function go(b){
+      var u=b+path+(path.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(token)+extraQuery();
+      return fetch(u,init).then(function(r){
+        return r.text().then(function(t){
+          var j;try{j=JSON.parse(t);}catch(e){var e2=new Error('HTTP '+r.status+' 非JSON响应');e2.http=true;throw e2;}
+          if(!r.ok){var e3=new Error(j.error||('HTTP '+r.status));e3.http=true;throw e3;}
+          return j;
+        });
       });
+    }
+    return go(base()).catch(function(err){
+      // 只有「网络层连不上」才换链路；HTTP 4xx/5xx 是业务错误，原样抛给调用方
+      if(err && err.http) throw err;
+      if(autoSwitch && linkKind==='lan' && wanBase){
+        useLink('wan', wanBase, true);
+        toast('WiFi 直连断了，已自动切到云主机');
+        return go(base());
+      }
+      throw err;
     });
   }
 
@@ -582,6 +722,8 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     if(t){token=t;try{localStorage.setItem('db_token',token);}catch(e){}}
     $('srv').value=server;$('tok').value=token;
     try{localStorage.setItem('db_server',server);localStorage.setItem('db_token',token);}catch(e){}
+    if(!isLanAddr(server)){ wanBase=server; saveBase('db_wan', server); linkKind='wan'; }
+    renderLink();
     toast('扫码成功，正在连接…');testConn();return true;
   }
   $('btnScan').onclick=function(){
@@ -693,43 +835,22 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     openCam(0);
   };
 
-  // ---- 局域网直连：从服务端拿候选 IP，逐个测试，选最快的走内网 ----
+  // ---- 手动触发一次链路优选（自动切换开着时，后台也会自己跑）----
   function tryLan(){
     if(!server){toast('请先连接一次（扫码或手动填地址）');return;}
     var hint=$('lanHint');
-    hint.textContent='正在探测局域网地址…';
-    var cur=base();
-    fetch(cur+'/api/localip?token='+encodeURIComponent(token)+extraQuery()).then(function(r){return r.json();}).then(function(j){
-      var ips=(j.ips||[]).map(function(x){return x.ip;});
-      if(!ips.length){hint.textContent='电脑没有可用的局域网地址，请继续用公网地址';toast('未找到局域网地址');return;}
-      var port=j.port||8787;
-      var idx=0, found=null;
-      function next(){
-        if(found||idx>=ips.length){
-          if(found){
-            server='http://'+found+':'+port;
-            $('srv').value=server;
-            try{localStorage.setItem('db_server',server);}catch(e){}
-            hint.textContent='已切换到局域网 '+found+'（不走公网，更快）';
-            toast('已连到局域网 '+found);
-            testConn();
-          }else{
-            hint.textContent='同一 WiFi 下没找到电脑，请确认手机和电脑连的是同一个网络；继续用公网地址';
-            toast('局域网不可达，继续用公网');
-          }
-          return;
-        }
-        var ip=ips[idx++];
-        var u='http://'+ip+':'+port+'/healthz';
-        var done=false;
-        var timer=setTimeout(function(){if(!done){done=true;next();}},1800);
-        fetch(u).then(function(r){if(done)return;done=true;clearTimeout(timer);if(r.ok)found=ip;next();})
-          .catch(function(){if(done)return;done=true;clearTimeout(timer);next();});
+    hint.textContent='正在寻找同一 WiFi 下的电脑…';
+    findLan(function(b){
+      if(b){
+        var wasLan=(linkKind==='lan' && server===b);
+        useLink('lan', b, wasLan);
+        hint.textContent='已走 WiFi 直连（'+b.replace(/^https?:\/\//,'')+'），不经过云端；离开这个 WiFi 会自动切回云主机。';
+        if(!wasLan) testConn();
+      }else{
+        if(wanBase && linkKind!=='wan') useLink('wan', wanBase);
+        hint.textContent='没找到同一 WiFi 下的电脑。请确认：① 手机和电脑连同一个 WiFi；② 电脑托盘里「局域网」正常（若未放行，点托盘里的放行按钮）。当前继续用云主机中转。';
+        toast('未找到局域网，继续用云主机');
       }
-      next();
-    }).catch(function(e){
-      hint.textContent='探测失败：'+(e&&e.message||e);
-      toast('探测失败');
     });
   }
 
@@ -749,8 +870,9 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         '<div class="status-line"><span class="k">工作目录</span><span class="v">'+(j.workdirOk?'就绪':'目录缺失')+'</span></div>'+
         '<div class="status-line"><span class="k">待处理指令</span><span class="v">'+j.inboxCount+'</span></div>'+
         '<div class="status-line"><span class="k">指令发送</span><span class="v" style="color:var(--ok)">写入并自动发送</span></div>'+
-        '<div class="status-line"><span class="k">连接方式</span><span class="v">'+esc(/^http:\/\//.test(server)?'局域网':'云主机' )+'</span></div>';
+        '<div class="status-line"><span class="k">连接方式</span><span class="v">'+esc(linkLabel())+'</span></div>';
       toast('连接成功');collapseConn(true);loadFiles();loadCmds();loadTransfer();startAutoPoll();loadConvList();
+      if(autoSwitch && linkKind!=='lan') setTimeout(autoTick, 800);   // 连上云端后顺手看看能不能走 WiFi
     }).catch(function(e){
       setDot(false);collapseConn(false);
       var msg=(e&&e.message)||'未知错误';
@@ -1054,6 +1176,20 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   }
   $('btnRefreshConv').onclick=loadConvs;
   $('btnLan').onclick=tryLan;
+
+  (function initLink(){
+    var cb=$('autoSw');
+    if(cb){
+      cb.addEventListener('change',function(){
+        autoSwitch=!!cb.checked;
+        try{localStorage.setItem('db_auto',autoSwitch?'1':'0');}catch(e){}
+        toast(autoSwitch?'已开启自动切换':'已关闭自动切换（固定在当前地址）');
+        if(autoSwitch) autoTick();
+      });
+    }
+    renderLink();
+    autoLoopStart();
+  })();
 
   $('btnQueue').onclick=function(){
     var text=$('cmdText').value.trim();if(!text){toast('请输入指令');return;}

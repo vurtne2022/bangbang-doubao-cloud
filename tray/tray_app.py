@@ -118,7 +118,8 @@ def header_overlay(w, title, sub):
     return _aa(w, _px(90), paint)
 
 
-def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False):
+def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False,
+              lan_text='', lan_color='#75849f'):
     pad = _px(12)
     def paint(d, s):
         _rrect(d, [pad, pad + _px(7), pad + w, pad + h + _px(7)], _px(20), s, fill=(16, 36, 86, 46))
@@ -156,7 +157,8 @@ def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=Fal
             rows += [
                 (_px(78), '② 手动填地址：点这里显示 ›', (47, 102, 214, 255), f),
                 (_px(98), '令牌：' + token, (117, 132, 159, 255), f),
-                (_px(124), '点「复制配对信息」可一次复制地址和令牌', (150, 160, 178, 255), fs),
+                (_px(124), lan_text or '点「复制配对信息」可一次复制地址和令牌',
+                 _hex_rgb(lan_color) + (255,), fs),
             ]
         for dy, txt, col, font in rows:
             d.text((ox * s, (oy + dy) * s), txt, font=font, fill=col)
@@ -267,6 +269,65 @@ TOKEN = _CFG.get('userToken') or ''
 AGENT_TOKEN = _CFG.get('agentToken') or ''
 IS_LAN = False  # 云主机公网版
 PAIR = 'BBANG|%s|%s' % (SERVER_URL, TOKEN)
+
+# ---------- 局域网直连：手机与电脑同 WiFi 时直连 8787，需要放行防火墙 ----------
+# 规则名用英文，避免 netsh 命令行中文编码问题；只在「专用网络 + 本子网」放行，不暴露公网。
+FW_RULE = 'BangBangDoubao LAN 8787'
+LAN_PORT = 8787
+
+
+def lan_ip_list():
+    """问本机桥接服务要它的局域网 IP（它自己枚举网卡，比 Python 猜得准）。"""
+    # 用 http.client 而不是 urllib：urllib 会读 http_proxy 环境变量，
+    # 把 127.0.0.1 的请求也丢给代理，表现为「时通时不通」。
+    try:
+        import http.client
+        c = http.client.HTTPConnection('127.0.0.1', LAN_PORT, timeout=2.0)
+        c.request('GET', '/api/localip?token=' + TOKEN)
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        j = json.loads(body.decode('utf-8'))
+        return [x.get('ip') for x in (j.get('ips') or []) if x.get('ip')]
+    except Exception:
+        return []
+
+
+def fw_rule_exists():
+    """8787 入站规则是否已存在。查不到/没权限时返回 None。"""
+    try:
+        p = subprocess.run(['netsh', 'advfirewall', 'firewall', 'show', 'rule', 'name=' + FW_RULE],
+                           capture_output=True, timeout=6, creationflags=0x08000000)
+        out = (p.stdout or b'').decode('gbk', 'replace') + (p.stderr or b'').decode('gbk', 'replace')
+        return (p.returncode == 0) and (FW_RULE in out)
+    except Exception:
+        return None
+
+
+def add_fw_rule():
+    """提权添加放行规则（会弹 UAC 确认）。"""
+    params = ('advfirewall firewall add rule name="%s" dir=in action=allow '
+              'protocol=TCP localport=%d profile=private remoteip=localsubnet'
+              % (FW_RULE, LAN_PORT))
+    try:
+        rc = ctypes.windll.shell32.ShellExecuteW(None, 'runas', 'netsh', params, None, 1)
+        return rc > 32
+    except Exception:
+        return False
+
+
+def lan_status():
+    """给卡片那行小字用：返回 (文字, 颜色)。"""
+    ips = lan_ip_list()
+    if not ips:
+        return ('局域网：本机服务未就绪', '#75849f')
+    ip = ips[0]
+    ok = fw_rule_exists()
+    if ok is True:
+        return ('局域网 %s:%d ｜ 已放行，手机同 WiFi 可直连' % (ip, LAN_PORT), '#2f9e44')
+    if ok is None:
+        return ('局域网 %s:%d（防火墙状态未知）' % (ip, LAN_PORT), '#75849f')
+    return ('局域网 %s:%d 未放行，点此行放行' % (ip, LAN_PORT), '#e8590c')
 
 
 def config_issues():
@@ -886,7 +947,7 @@ class App:
         stext, scolor = self._status_info()
         card = keep(info_card(_px(438), _px(174), stext, scolor,
                               self._is_lan(), SERVER_URL, TOKEN,
-                              getattr(self, 'addr_visible', False)))
+                              getattr(self, 'addr_visible', False), *self._lan_args()))
         self._card_top = oy + _px(72)
         self._card_item = c.create_image(ox + _px(4), self._card_top, image=card, anchor='nw')
         c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
@@ -925,6 +986,39 @@ class App:
     def _bind_zoom(self):
         self.root.bind('<Configure>', self._on_configure)
 
+    def _lan_line(self):
+        """局域网那行文字：缓存 6 秒，免得每秒重绘都去调 netsh。"""
+        now = time.time()
+        if getattr(self, '_lan_cache', None) and now - getattr(self, '_lan_at', 0) < 6:
+            return self._lan_cache
+        val = lan_status()
+        self._lan_cache = val
+        self._lan_at = now
+        return val
+
+    def _lan_args(self):
+        lt, lc = self._lan_line()
+        return (lt, lc)
+
+    def fix_firewall(self):
+        """放行 8787（提权）。只在专用网络 + 本子网，不对外网开放。"""
+        if fw_rule_exists() is True:
+            messagebox.showinfo('帮帮豆包', '防火墙已放行。\n手机和电脑连同一个 WiFi 时，会自动走局域网直连。')
+            return
+        if add_fw_rule():
+            self._lan_cache = None
+            self.root.after(3000, self._reclip_card)
+            messagebox.showinfo('帮帮豆包',
+                '已提交放行请求，请在系统弹窗里点「是」。\n\n'
+                '放行后手机连同一个 WiFi 会自动直连（更快、不耗流量），\n'
+                '离开 WiFi 会自动切回云主机，不用手动改地址。')
+        else:
+            messagebox.showwarning('帮帮豆包',
+                '放行失败（可能取消了 UAC 授权）。\n\n'
+                '可以手动以管理员身份运行这行命令：\n'
+                'netsh advfirewall firewall add rule name="%s" dir=in '
+                'action=allow protocol=TCP localport=8787 profile=private' % FW_RULE)
+
     def _on_card_click(self, event):
         """点卡片里的「手动填地址」提示行：展开 / 收起手动连接地址。"""
         top = getattr(self, '_card_top', 0) + _px(20)
@@ -934,6 +1028,10 @@ class App:
                 self.addr_visible = False
                 self._reclip_card()
         else:
+            if _px(116) <= rel <= _px(144):
+                if fw_rule_exists() is False:
+                    self.fix_firewall()
+                return
             if _px(70) <= rel <= _px(96):
                 self.addr_visible = True
                 self._reclip_card()
@@ -942,8 +1040,10 @@ class App:
         """鼠标移到「手动填地址」提示行上时变成小手，提示可点。"""
         top = getattr(self, '_card_top', 0) + _px(20)
         rel = event.y - top
-        hot = (_px(70) <= rel <= _px(132)) if getattr(self, 'addr_visible', False) \
-            else (_px(70) <= rel <= _px(96))
+        if getattr(self, 'addr_visible', False):
+            hot = (_px(70) <= rel <= _px(132))
+        else:
+            hot = (_px(70) <= rel <= _px(96)) or (_px(116) <= rel <= _px(144))
         try:
             self.canvas.config(cursor='hand2' if hot else '')
         except Exception:
@@ -958,7 +1058,7 @@ class App:
         stext, scolor = self._status_info()
         card = info_card(_px(438), _px(174), stext, scolor,
                          self._is_lan(), SERVER_URL, TOKEN,
-                         getattr(self, 'addr_visible', False))
+                         getattr(self, 'addr_visible', False), *self._lan_args())
         self._imgs.append(card)
         c.itemconfig(self._card_item, image=card)
 
@@ -1060,7 +1160,7 @@ class App:
             c.itemconfig(self._pill_item, image=new_pill)
         stext, scolor = self._status_info()
         new_card = info_card(_px(438), _px(174), stext, scolor, self._is_lan(), SERVER_URL, TOKEN,
-                             getattr(self, 'addr_visible', False))
+                             getattr(self, 'addr_visible', False), *self._lan_args())
         self._imgs.append(new_card)
         if hasattr(self, '_card_item'):
             c.itemconfig(self._card_item, image=new_card)
@@ -1294,6 +1394,7 @@ class App:
             (5, '打开互传文件夹'),
             (6, '设置接收文件夹'),
             (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
+            (8, '放行局域网端口（防火墙）'),
             (4, '退出'),
         ])
         if sel == 1:
@@ -1308,6 +1409,8 @@ class App:
             self.root.after(0, self.toggle_autostart)
         elif sel == 3:
             self.root.after(0, self.toggle_services)
+        elif sel == 8:
+            self.root.after(0, self.fix_firewall)
         elif sel == 4:
             self.root.after(0, self.quit)
 

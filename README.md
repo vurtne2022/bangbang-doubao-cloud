@@ -48,6 +48,7 @@
 | **一键开关** | 托盘主界面一个大按钮，同时起停桥接服务 + 云代理 |
 | **开机自启** | 写注册表 Run 键，开机即托管 |
 | **窗口尺寸记忆** | 拉多大下次就多大 |
+| **WiFi 自动切换** | 手机与电脑同一个 WiFi 时自动走局域网直连（快、省流量），离开 WiFi 自动回落云主机 |
 
 ---
 
@@ -88,6 +89,27 @@ cp cloud-relay/relay.config.example.json cloud-relay/relay.config.json
 ### 3. 配对手机
 
 托盘界面点「显示配对二维码」，用 APP 扫。二维码里是完整链接（域名 + `?sharecode=`），APP 会自动拆出地址和口令。
+
+### 4. 让 WiFi 直连生效（只需做一次）
+
+手机和电脑在同一个 WiFi 下时，可以不走云端、直连电脑的 8787 端口，快很多。前提是 Windows 防火墙放行：
+
+- 托盘卡片最后一行会显示 `局域网 192.168.x.x:8787 ｜ 已放行` 或 `未放行，点此行放行`
+- 点那一行（或托盘右键菜单「放行局域网端口」）→ 在弹出的 UAC 里点「是」
+
+规则只在**专用网络 + 本子网**放行，不会把 8787 暴露到公网。手动等价命令：
+
+```
+netsh advfirewall firewall add rule name="BangBangDoubao LAN 8787" ^
+  dir=in action=allow protocol=TCP localport=8787 profile=private remoteip=localsubnet
+```
+
+**切换逻辑**（APP 侧「自动切换」默认开启）：
+
+- 同一 WiFi：连上 1 秒内切到 `http://<电脑IP>:8787`，链路行显示「WiFi 直连 · 192.168.x.x」
+- 离开 WiFi：连续两次心跳不通就回落云主机，并在下一次操作时自动重试
+- 局域网 IP 变了（DHCP）：云主机可用时会重新问一次 `/api/localip` 并逐个探活
+- 手动兜底：「重新探测网络」按钮立即做一次优选
 
 ---
 
