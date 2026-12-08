@@ -987,9 +987,9 @@ class App:
         self.root.bind('<Configure>', self._on_configure)
 
     def _lan_line(self):
-        """局域网那行文字：缓存 6 秒，免得每秒重绘都去调 netsh。"""
+        """局域网那行文字：缓存 30 秒。netsh 一次约 200ms，不能每次重绘都跑。"""
         now = time.time()
-        if getattr(self, '_lan_cache', None) and now - getattr(self, '_lan_at', 0) < 6:
+        if getattr(self, '_lan_cache', None) and now - getattr(self, '_lan_at', 0) < 30:
             return self._lan_cache
         val = lan_status()
         self._lan_cache = val
