@@ -1,0 +1,1393 @@
+# -*- coding: utf-8 -*-
+"""
+帮帮豆包（云主机版）· 电脑端（系统托盘小程序）
+------------------------------------------------
+- 带系统托盘图标，关闭窗口=缩到托盘（不退出），双击图标/菜单恢复
+- 显示配对二维码（手机 APP 一扫即连）
+- 一键守护本机桥接服务与云代理（公网走 WorkBuddy 云主机）
+零第三方依赖（仅标准库 ctypes + tkinter + PIL/qrcode，均本机已有）。
+"""
+import os
+import sys
+import time
+import json
+import threading
+import subprocess
+import ctypes
+from ctypes import wintypes as w
+
+import tkinter as tk
+from tkinter import messagebox, font as tkfont
+from PIL import Image, ImageTk, ImageDraw, ImageFilter, ImageFont
+import qrcode
+
+def _enable_dpi_awareness():
+    """声明 DPI 感知：PIL 像素与 Tk 逻辑像素 1:1，高分屏不模糊、圆角不发虚。"""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)   # PER_MONITOR_AWARE
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+_enable_dpi_awareness()
+
+
+# ============================================================
+# Aurora Glass 视觉引擎（与手机端「弥散冰玻」同风格）
+# 所有圆角/文字统一 3x 超采样后 LANCZOS 缩回，消除锯齿与发虚。
+# ============================================================
+_FONT_PATH = r'C:\Windows\Fonts\msyh.ttc'
+_FONT_BOLD = r'C:\Windows\Fonts\msyhbd.ttc'
+_UI_SCALE = 1.0          # 全局缩放因子，由 _draw_canvas 按 Canvas 实际尺寸设置
+_DESIGN_W = 470          # 设计基准宽度
+_DESIGN_H = 548          # 设计基准高度（二维码收起；去掉「③ 装 APK」那行后整体上移 22）
+_AA = 3                  # 超采样倍数
+
+
+def _px(v):
+    return max(1, int(round(v * _UI_SCALE)))
+
+
+def _font(size, bold=False, s=1):
+    try:
+        return ImageFont.truetype(_FONT_BOLD if bold else _FONT_PATH,
+                                  max(7, int(round(size * _UI_SCALE * s))))
+    except Exception:
+        return ImageFont.load_default()
+
+
+def _aa(w, h, painter):
+    """在 _AA 倍画布绘制后 LANCZOS 缩回；painter(draw, scale)。"""
+    w, h = max(1, int(w)), max(1, int(h))
+    s = _AA
+    img = Image.new('RGBA', (w * s, h * s), (0, 0, 0, 0))
+    painter(ImageDraw.Draw(img), s)
+    return ImageTk.PhotoImage(img.resize((w, h), Image.Resampling.LANCZOS))
+
+
+def _rrect(d, box, radius, s=1, **kw):
+    d.rounded_rectangle([v * s for v in box], radius=radius * s, **kw)
+
+
+def aurora_background(w, h):
+    """纵向深蓝→浅灰白渐变 + 三团弥散光斑。"""
+    stops = [(0.00, (8, 13, 28)), (0.16, (18, 32, 66)), (0.32, (49, 88, 186)),
+             (0.46, (143, 176, 240)), (0.60, (226, 235, 248)), (1.00, (242, 246, 252))]
+    grad = Image.new('RGB', (1, 256))
+    px = grad.load()
+    for y in range(256):
+        t = y / 255.0
+        for i in range(len(stops) - 1):
+            t0, c0 = stops[i]
+            t1, c1 = stops[i + 1]
+            if t0 <= t <= t1:
+                f = (t - t0) / (t1 - t0)
+                px[0, y] = tuple(int(c0[k] + (c1[k] - c0[k]) * f) for k in range(3))
+                break
+    base = grad.resize((w, h)).convert('RGBA')
+
+    def blob(cx, cy, r, color, alpha):
+        layer = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).ellipse([cx - r, cy - r, cx + r, cy + r], fill=color + (alpha,))
+        return layer.filter(ImageFilter.GaussianBlur(max(1, r * 0.5)))
+
+    base = Image.alpha_composite(base, blob(int(w * 0.10), int(h * 0.30), int(w * 0.95), (59, 108, 235), 140))
+    base = Image.alpha_composite(base, blob(int(w * 0.90), int(h * 0.56), int(w * 0.85), (154, 184, 252), 105))
+    base = Image.alpha_composite(base, blob(int(w * 0.14), int(h * 0.84), int(w * 0.80), (102, 146, 248), 70))
+    top = Image.new('RGBA', (w, max(1, int(h * 0.22))), (0, 0, 0, 0))
+    td = ImageDraw.Draw(top)
+    for y in range(top.height):
+        a = int(140 * (1 - y / top.height))
+        td.line([(0, y), (w, y)], fill=(6, 10, 22, a))
+    base.alpha_composite(top, (0, 0))
+    return ImageTk.PhotoImage(base.convert('RGB'))
+
+
+def _hex_rgb(s):
+    s = s.lstrip('#')
+    return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def header_overlay(w, title, sub):
+    def paint(d, s):
+        d.text((_px(68) * s, _px(12) * s), title, font=_font(21, True, s), fill=(246, 248, 255, 255))
+        d.text((_px(68) * s, _px(50) * s), sub, font=_font(12, False, s), fill=(219, 230, 255, 255))
+    return _aa(w, _px(90), paint)
+
+
+def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False):
+    pad = _px(12)
+    def paint(d, s):
+        _rrect(d, [pad, pad + _px(7), pad + w, pad + h + _px(7)], _px(20), s, fill=(16, 36, 86, 46))
+        _rrect(d, [pad, pad, pad + w, pad + h], _px(20), s,
+               fill=(255, 255, 255, 196), outline=(255, 255, 255, 240), width=s)
+        ox, oy = pad + _px(16), pad + _px(8)
+        d.rectangle([ox * s, (oy + _px(3)) * s, (ox + _px(3)) * s, (oy + _px(18)) * s],
+                    fill=(59, 102, 230, 255))
+        d.text(((ox + _px(12)) * s, oy * s), '连接手机',
+               font=_font(16, True, s), fill=(19, 33, 61, 255))
+        badge = '局域网版' if is_lan else '云主机版'
+        bf = _font(12, False, s)
+        bb = d.textbbox((0, 0), badge, font=bf)
+        d.text(((pad + w - _px(16)) * s - (bb[2] - bb[0]), (oy + _px(3)) * s),
+               badge, font=bf, fill=(117, 132, 159, 255))
+        d.text((ox * s, (oy + _px(34)) * s), status_text,
+               font=_font(14, False, s), fill=_hex_rgb(status_color) + (255,))
+        f = _font(14, False, s)
+        fs = _font(12, False, s)   # 云主机地址较长，拆「域名 + 参数」两行，既完整又清晰
+        if '?' in url:
+            u_head, u_tail = url.split('?', 1)
+            u_tail = '?' + u_tail
+        else:
+            u_head, u_tail = url, ''
+        rows = [(_px(56), '① 手机装「帮帮豆包」APP，点下方按钮扫码', (75, 91, 120, 255), f)]
+        if show_addr:
+            rows += [
+                (_px(78), '② 或手动填地址（两行拼起来）：', (75, 91, 120, 255), f),
+                (_px(96), u_head, (59, 102, 230, 255), fs),
+                (_px(112), u_tail, (59, 102, 230, 255), fs),
+                (_px(140), '令牌：' + token, (117, 132, 159, 255), f),
+            ]
+        else:
+            # 默认收起：只留一行提示，点它展开（点击热区在 _draw_canvas 里绑定）
+            rows += [
+                (_px(78), '② 手动填地址：点这里显示 ›', (47, 102, 214, 255), f),
+                (_px(98), '令牌：' + token, (117, 132, 159, 255), f),
+                (_px(124), '点「复制配对信息」可一次复制地址和令牌', (150, 160, 178, 255), fs),
+            ]
+        for dy, txt, col, font in rows:
+            d.text((ox * s, (oy + dy) * s), txt, font=font, fill=col)
+    return _aa(w + pad * 2, h + pad * 2, paint)
+
+
+def glass_card(w, h, radius=20, alpha=196):
+    pad = _px(12)
+    def paint(d, s):
+        _rrect(d, [pad, pad + _px(7), pad + w, pad + h + _px(7)], _px(radius), s, fill=(16, 36, 86, 46))
+        _rrect(d, [pad, pad, pad + w, pad + h], _px(radius), s,
+               fill=(255, 255, 255, alpha), outline=(255, 255, 255, 240), width=s)
+    return _aa(w + pad * 2, h + pad * 2, paint)
+
+
+_PILL_STYLES = {
+    'navy':   ((20, 37, 74), (255, 255, 255), (32, 56, 104)),
+    'accent': ((47, 102, 230), (255, 255, 255), (61, 118, 240)),
+    'glass':  ((234, 241, 255), (47, 102, 214), (220, 231, 255)),
+    'green':  ((230, 252, 245), (8, 127, 91), (206, 245, 232)),
+    'purple': ((243, 240, 255), (103, 65, 217), (231, 224, 255)),
+    'orange': ((255, 244, 230), (208, 76, 12), (255, 232, 202)),
+    'gray':   ((241, 243, 245), (73, 80, 87), (226, 230, 234)),
+}
+
+
+def pill_image(w, h, text, style='glass', hover=False):
+    base, fg, hover_fill = _PILL_STYLES.get(style, _PILL_STYLES['glass'])
+    fill = hover_fill if hover else base
+    def paint(d, s):
+        _rrect(d, [0, _px(4), w - 1, h + _px(4)], h // 2, s, fill=(16, 36, 86, 34))
+        _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
+               fill=fill + (255,), outline=(255, 255, 255, 210), width=s)
+        f = _font(15, True, s)
+        box = d.textbbox((0, 0), text, font=f)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        d.text(((w * s - tw) / 2, (h * s - th) / 2 - box[1]), text, font=f, fill=fg + (255,))
+    return _aa(w, h + _px(8), paint)
+
+
+def brand_mark_image(size=40):
+    """品牌标记：直接用 LOGO（女孩 + 机械手），圆角裁切 + 细白描边。"""
+    box = max(8, int(size))
+    s = _AA
+    big = box * s
+    img = Image.new('RGBA', (big, big), (0, 0, 0, 0))
+    try:
+        src = Image.open(LOGO_PNG).convert('RGB').resize((big, big), Image.Resampling.LANCZOS)
+    except Exception:
+        # 兜底：没图就画个白框，避免界面塌掉
+        d0 = ImageDraw.Draw(img)
+        d0.rounded_rectangle([0, 0, big - 1, big - 1], radius=int(big * 0.30),
+                             fill=(255, 255, 255, 46), outline=(255, 255, 255, 140), width=s)
+        return ImageTk.PhotoImage(img.resize((box, box), Image.Resampling.LANCZOS))
+    radius = int(big * 0.30)
+    mask = Image.new('L', (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=radius, fill=255)
+    img.paste(src, (0, 0), mask)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, big - 1, big - 1], radius=radius,
+                        outline=(255, 255, 255, 150), width=max(1, s))
+    return ImageTk.PhotoImage(img.resize((box, box), Image.Resampling.LANCZOS))
+
+
+def status_pill_image(w, h, ok, label):
+    def paint(d, s):
+        _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
+               fill=(255, 255, 255, 46), outline=(255, 255, 255, 120), width=s)
+        col = (105, 219, 124) if ok else ((255, 135, 135) if ok is False else (255, 212, 59))
+        d.ellipse([_px(10) * s, (h // 2 - _px(4)) * s, _px(18) * s, (h // 2 + _px(4)) * s],
+                  fill=col + (255,))
+        d.text((_px(26) * s, (h // 2 - _px(8)) * s), label,
+               font=_font(12, False, s), fill=(246, 249, 255, 255))
+    return _aa(w, h, paint)
+
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)                       # doubao-bridge 根目录
+ICON = os.path.join(HERE, 'icon.ico')
+ICON_PNG = os.path.join(HERE, 'icon.png')
+LOGO_PNG = os.path.join(ROOT, 'brand', 'logo_mark.png')   # 界面左上角品牌标记用的高清图
+QR_PNG = os.path.join(HERE, '_pair_qr.png')
+
+# 云主机版：公网入口走 WorkBuddy 云主机中转站，不再用 Cloudflare 隧道。
+# 分享链接网关强制每次请求都带 sharecode，二维码/配对信息必须带完整链接，APP 会自动拆出。
+#
+# 地址与令牌全部集中在 cloud-relay/relay.config.json —— 云端 relay、本机云代理、
+# 本机桥接服务(server.js)、这个托盘程序共用同一份。换人部署时只改那一个文件。
+RELAY_CFG_FILE = os.path.join(ROOT, 'cloud-relay', 'relay.config.json')
+
+
+def load_relay_config():
+    """读统一配置；文件缺失或损坏时返回空 dict，由下面的默认值兜底（行为与历史版本一致）。"""
+    try:
+        with open(RELAY_CFG_FILE, 'r', encoding='utf-8') as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+_CFG = load_relay_config()
+_CFG_CLOUD = _CFG.get('cloud') or {}
+
+BASE_URL = (_CFG.get('relayUrl') or '').rstrip('/')
+SHARECODE = _CFG.get('sharecode') or ''
+SERVER_URL = BASE_URL + '/?sharecode=' + SHARECODE   # 完整链接：界面显示 + 二维码 + 手动填
+TOKEN = _CFG.get('userToken') or ''
+AGENT_TOKEN = _CFG.get('agentToken') or ''
+IS_LAN = False  # 云主机公网版
+PAIR = 'BBANG|%s|%s' % (SERVER_URL, TOKEN)
+
+
+def config_issues():
+    """自检统一配置：缺项、自相矛盾都报出来。返回问题描述列表。"""
+    issues = []
+    if not _CFG:
+        return ['缺少 relay.config.json，正在用内置默认地址']
+    if not SHARECODE:
+        issues.append('sharecode 为空')
+    if '?' in BASE_URL:
+        issues.append('relayUrl 里不该带 ?sharecode，应拆到独立字段')
+    if not str(_CFG_CLOUD.get('publishableKey') or '').startswith('wbpk_'):
+        issues.append('cloud.publishableKey 未填')
+    if len(TOKEN) < 12 or len(AGENT_TOKEN) < 12:
+        issues.append('令牌过短，建议 20 位以上随机串')
+    return issues
+
+def api_url(path):
+    """拼云端 API 地址：网关强制每次请求带 sharecode。"""
+    sep = '&' if '?' in path else '?'
+    return BASE_URL + path + sep + 'sharecode=' + SHARECODE
+# ---------- 接收文件夹（公网版/局域网版共用同一份 APPDATA 配置）----------
+CONFIG_DIR = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'BangBangDoubao')
+CONFIG_FILE = os.path.join(CONFIG_DIR, 'settings.json')
+
+def load_settings():
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+def save_settings(s):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
+            json.dump(s, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception:
+        return False
+
+# ---------- 窗口尺寸记忆（关掉再开保持上次大小，不回默认值）----------
+WIN_MIN_W, WIN_MIN_H = 320, 340
+
+
+def get_saved_size():
+    """上次窗口的大小；没有记录或记录明显不可用时返回 None（走默认尺寸）。"""
+    s = load_settings()
+    try:
+        w = int(s.get('win_w') or 0)
+        h = int(s.get('win_h') or 0)
+    except Exception:
+        return None
+    if w < WIN_MIN_W or h < WIN_MIN_H or w > 8000 or h > 8000:
+        return None
+    return w, h
+
+
+def save_window_size(w, h):
+    """记住窗口大小。缩到托盘/最小化时的 1x1 之类的假尺寸会被丢掉。"""
+    try:
+        w = int(w); h = int(h)
+    except Exception:
+        return
+    if w < WIN_MIN_W or h < WIN_MIN_H or w > 8000 or h > 8000:
+        return
+    s = load_settings()
+    if s.get('win_w') == w and s.get('win_h') == h:
+        return
+    s['win_w'] = w
+    s['win_h'] = h
+    save_settings(s)
+
+
+def get_transfer_dir():
+    # 优先用用户在软件里指定的文件夹，没指定则回退到程序目录下的 transfer
+    custom = load_settings().get('transfer_dir', '')
+    if custom and os.path.isdir(custom):
+        return custom
+    return os.path.join(ROOT, 'transfer')
+
+def get_auto_dir():
+    # 电脑端拖入窗口的文件落这里，手机 APP 自动轮询下载
+    return os.path.join(get_transfer_dir(), 'auto')
+
+# ---------- Win32 托盘 ----------
+user32 = ctypes.windll.user32
+shell32 = ctypes.windll.shell32
+kernel32 = ctypes.windll.kernel32
+
+WM_TRAYICON = 0x0800 + 100
+WM_DROPFILES = 0x0233
+NIM_ADD, NIM_DELETE, NIM_MODIFY = 0, 2, 1
+NIF_MESSAGE, NIF_ICON, NIF_TIP = 0x01, 0x02, 0x04
+
+# 文件拖放 API
+shell32.DragQueryFileW.argtypes = [w.HANDLE, w.UINT, w.LPWSTR, w.UINT]
+shell32.DragQueryFileW.restype = w.UINT
+shell32.DragFinish.argtypes = [w.HANDLE]
+shell32.DragFinish.restype = None
+shell32.DragAcceptFiles.argtypes = [w.HWND, w.BOOL]
+shell32.DragAcceptFiles.restype = None
+
+
+class NOTIFYICONDATA(ctypes.Structure):
+    _fields_ = [
+        ('cbSize', w.DWORD),
+        ('hWnd', w.HWND),
+        ('uID', w.UINT),
+        ('uFlags', w.UINT),
+        ('uCallbackMessage', w.UINT),
+        ('hIcon', w.HICON),
+        ('szTip', w.WCHAR * 128),
+        ('dwState', w.DWORD),
+        ('dwStateMask', w.DWORD),
+        ('szInfo', w.WCHAR * 256),
+        ('uTimeout', w.UINT),
+        ('szInfoTitle', w.WCHAR * 64),
+        ('dwInfoFlags', w.DWORD),
+        ('guidItem', ctypes.c_byte * 16),
+        ('hBalloonIcon', w.HICON),
+    ]
+
+
+class TrayIcon:
+    """系统托盘图标：用 tkinter 窗口自身作为消息接收窗口。"""
+    def __init__(self, hwnd, on_double_click, on_menu, on_files=None):
+        self.hwnd = hwnd
+        self.on_double_click = on_double_click
+        self.on_menu = on_menu
+        self.on_files = on_files
+        self.nid = NOTIFYICONDATA()
+        self.nid.cbSize = ctypes.sizeof(NOTIFYICONDATA)
+        self.nid.hWnd = hwnd
+        self.nid.uID = 1
+        self.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        self.nid.uCallbackMessage = WM_TRAYICON
+        # 托盘图标按系统小图标尺寸加载，避免 32px 被缩成糊图
+        try:
+            sm = user32.GetSystemMetrics(49) or 16   # SM_CXSMICON
+            h = user32.LoadImageW(0, ICON, 1, sm, sm, 0x00000010)
+            if not h:
+                h = user32.LoadImageW(0, ICON, 1, 0, 0, 0x00000010)
+            self.nid.hIcon = h
+        except Exception:
+            self.nid.hIcon = user32.LoadImageW(
+                0, ICON, 1, 0, 0, 0x00000010)  # IMAGE_ICON | LR_LOADFROMFILE
+        self.nid.szTip = '帮帮豆包（云主机版）· 电脑端'
+        self._hooked = False
+
+    def add(self):
+        shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(self.nid))
+
+    def remove(self):
+        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self.nid))
+
+    def notify(self, title, msg):
+        self.nid.uFlags |= 0x10  # NIF_INFO
+        self.nid.szInfoTitle = title
+        self.nid.szInfo = msg
+        self.nid.dwInfoFlags = 1
+        shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(self.nid))
+        self.nid.szInfo = ''
+        self.nid.szInfoTitle = ''
+
+    def install_hook(self):
+        """子类化窗口过程，处理托盘消息。"""
+        WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_long, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+        GWL_WNDPROC = -4
+        user32.SetWindowLongPtrW.argtypes = [w.HWND, ctypes.c_int, ctypes.c_void_p]
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+        user32.CallWindowProcW.argtypes = [ctypes.c_void_p, w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+        user32.CallWindowProcW.restype = ctypes.c_long
+
+        def new_proc(hwnd, msg, wparam, lparam):
+            if msg == WM_TRAYICON:
+                ev = lparam & 0xFFFF
+                if ev == 0x0203:      # WM_LBUTTONDBLCLK
+                    self.on_double_click()
+                    return 0
+                if ev == 0x0205:      # WM_RBUTTONUP
+                    self.on_menu()
+                    return 0
+            if msg == WM_DROPFILES and self.on_files:
+                self._handle_drop(wparam)
+                return 0
+            return user32.CallWindowProcW(self._old_proc, hwnd, msg, wparam, lparam)
+
+        self._new_proc = WNDPROC(new_proc)  # 保持引用，防止被 GC
+        self._old_proc = user32.SetWindowLongPtrW(self.hwnd, GWL_WNDPROC,
+                                                   ctypes.cast(self._new_proc, ctypes.c_void_p))
+        self._hooked = True
+
+    def _handle_drop(self, hdrop):
+        """解析拖入的文件路径，交给回调（在子线程里做，避免卡 UI）。"""
+        try:
+            n = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
+            paths = []
+            for i in range(n):
+                buf = ctypes.create_unicode_buffer(1024)
+                shell32.DragQueryFileW(hdrop, i, buf, 1024)
+                if buf.value:
+                    paths.append(buf.value)
+        finally:
+            shell32.DragFinish(hdrop)
+        if paths and self.on_files:
+            threading.Thread(target=self.on_files, args=(paths,), daemon=True).start()
+
+    def enable_drop(self):
+        """让窗口接受文件拖放。"""
+        try:
+            shell32.DragAcceptFiles(self.hwnd, True)
+        except Exception:
+            pass
+
+    def popup_menu(self, items):
+        """items: [(id, label), ...] 返回选中的 id。用 GetCursorPos+TrackPopupMenu。"""
+        MENU = user32.CreatePopupMenu()
+        for mid, label in items:
+            user32.AppendMenuW(MENU, 0x0000, mid, label)  # MF_STRING
+        pt = w.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        user32.SetForegroundWindow(self.hwnd)
+        sel = user32.TrackPopupMenuEx(MENU, 0x0100, pt.x, pt.y, self.hwnd, None)  # TPM_RETURNCMD
+        user32.DestroyMenu(MENU)
+        return sel
+
+
+# ---------- 服务管理（托盘程序 = 守护进程）----------
+CREATE_NO_WINDOW = 0x08000000
+_node_proc = None
+_agent_proc = None
+
+
+def _pid_listening_on(port):
+    """返回监听指定端口的 PID 集合（只按本软件专用端口，精确）。"""
+    pids = set()
+    try:
+        out = subprocess.check_output(['netstat', '-ano', '-p', 'TCP'],
+                                      creationflags=CREATE_NO_WINDOW, timeout=10)
+        for line in out.decode('latin1').splitlines():
+            if (':%d' % port) in line and 'LISTENING' in line:
+                parts = line.split()
+                if len(parts) >= 5:
+                    pids.add(parts[-1])
+    except Exception:
+        pass
+    return pids
+
+
+def _kill_pid_tree(pid):
+    """结束进程及其子进程树（node 会拉起 python worker，要一起结束）。"""
+    try:
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)],
+                       creationflags=CREATE_NO_WINDOW,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except Exception:
+        pass
+
+
+def shutdown_all():
+    """退出时关闭本软件拉起的全部通道：node 桥接服务(8787) + 本机云代理 agent.js。"""
+    # 1) 本程序亲手拉起的进程，先结束（带子进程树）
+    for proc in (_node_proc, _agent_proc):
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except Exception:
+                        proc.kill()
+            except Exception:
+                pass
+    # 2) 兜底：按 8787 端口杀掉仍存活的桥接服务（覆盖"复用已存在服务"的情况）
+    for pid in _pid_listening_on(8787):
+        if pid and pid != '0':
+            _kill_pid_tree(pid)
+    # 3) 本机云代理 agent.js：按命令行精确匹配，避免误杀其它 node 进程
+    for pid in _agent_pids():
+        _kill_pid_tree(pid)
+
+
+def find_exe(name, candidates):
+    """按候选绝对路径找可执行文件；找不到再退回 PATH。"""
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    import shutil
+    return shutil.which(name) or name
+
+
+NODE_EXE = find_exe('node', [
+    r'C:\Program Files\nodejs\node.exe',
+    r'C:\Program Files (x86)\nodejs\node.exe',
+    os.path.expandvars(r'%LOCALAPPDATA%\Programs\nodejs\node.exe'),
+])
+
+
+def _clean_env():
+    """给 node 子进程一个干净环境，避免继承到会让 python 子进程异常的环境变量。"""
+    keep = ['SystemRoot', 'SystemDrive', 'windir', 'TEMP', 'TMP',
+            'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'USERNAME', 'COMPUTERNAME',
+            'PATHEXT', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+            'OS', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'PUBLIC', 'HOMEDRIVE', 'HOMEPATH']
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    env['PATH'] = (r'C:\Program Files\nodejs;C:\Windows\System32;'
+                   r'C:\Windows\System32\WindowsPowerShell\v1.0;C:\Windows;' + ROOT)
+    # 把用户指定的接收文件夹传给 node，两版用同一目录，避免目录差异
+    try:
+        env['BRIDGE_TRANSFER_DIR'] = get_transfer_dir()
+    except Exception:
+        pass
+    return env
+
+
+def _spawn(cmd, cwd, logfile):
+    log = open(os.path.join(cwd, logfile), 'a', encoding='utf-8', errors='replace')
+    return subprocess.Popen(cmd, cwd=cwd, creationflags=CREATE_NO_WINDOW,
+                            stdout=log, stderr=subprocess.STDOUT, env=_clean_env())
+
+
+def ensure_node():
+    """确保 node 桥接服务在跑（用本机 8787 端口探测）。"""
+    global _node_proc
+    import socket
+    s = socket.socket()
+    s.settimeout(1)
+    alive = False
+    try:
+        s.connect(('127.0.0.1', 8787))
+        alive = True
+    except Exception:
+        alive = False
+    finally:
+        s.close()
+    if not alive:
+        try:
+            _node_proc = _spawn([NODE_EXE, 'server.js'], ROOT, 'bridge.log')
+            time.sleep(2.5)
+        except Exception:
+            pass
+    return alive
+
+
+def _agent_pids():
+    """按命令行精确找出正在运行的本机云代理 agent.js 进程 PID。"""
+    pids = set()
+    try:
+        ps = ("Get-CimInstance Win32_Process -Filter \"name='node.exe'\" | "
+              "Where-Object { $_.CommandLine -like '*agent.js*' } | "
+              "Select-Object -ExpandProperty ProcessId")
+        out = subprocess.check_output(
+            ['powershell', '-NoProfile', '-Command', ps],
+            creationflags=CREATE_NO_WINDOW, timeout=10)
+        for line in out.decode('utf-8', 'replace').splitlines():
+            line = line.strip()
+            if line.isdigit():
+                pids.add(line)
+    except Exception:
+        pass
+    return pids
+
+
+def ensure_cloud_agent():
+    """确保本机云代理在跑（云主机版一键守护：托盘起来它就起来）。"""
+    global _agent_proc
+    if _agent_pids():
+        return True   # 已在运行，避免多实例抢任务
+    agent_js = os.path.join(ROOT, 'cloud-agent', 'agent.js')
+    if not os.path.exists(agent_js):
+        return False
+    try:
+        # agent.js 用 __dirname 读同目录 config.json，cwd 设为 cloud-agent 更稳妥
+        _agent_proc = _spawn([NODE_EXE, agent_js], os.path.join(ROOT, 'cloud-agent'), 'agent.log')
+        time.sleep(2.0)
+        return True
+    except Exception:
+        return False
+
+
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) BangBangDoubao/2.2'
+
+
+def _open(url, timeout=6.0, token=None):
+    """直连（不走系统代理）+ 正常 UA：Python 默认 UA 会被 Cloudflare 挡成 403。"""
+    import urllib.request
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    if token:
+        req.add_header('X-Token', token)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return opener.open(req, timeout=timeout)
+
+
+def local_status(timeout=1.5):
+    """本地桥接服务是否在跑（快、可靠，用于自愈判断）。"""
+    try:
+        return _open('http://127.0.0.1:8787/healthz', timeout).status == 200
+    except Exception:
+        return False
+
+
+def public_status(timeout=12.0):
+    """云主机链路是否通：/api/agent/status 真实反映本机云代理是否连上云端。"""
+    try:
+        import json as _json
+        with _open(api_url('/api/agent/status'), timeout, token=AGENT_TOKEN) as r:
+            data = _json.loads(r.read().decode('utf-8', 'replace'))
+            return bool(data.get('agentOnline'))
+    except Exception:
+        return False
+
+
+class App:
+    def __init__(self):
+        self.root = tk.Tk()
+        # 开机自启用：只驻留托盘、不弹主窗口（双击托盘图标即可唤出）
+        self.tray_only = '--tray-only' in sys.argv
+        if self.tray_only:
+            self.root.withdraw()
+        self.root.title('帮帮豆包（云主机版）')
+        _sz = get_saved_size()
+        if _sz:
+            self.root.geometry('%dx%d+120+60' % (_sz[0], _sz[1]))
+        else:
+            self.root.geometry('470x548+120+60')
+        self.root.resizable(True, True)    # 双向自由拉伸，内容等比居中自适应
+        self.root.minsize(WIN_MIN_W, WIN_MIN_H)   # 允许自由缩放
+        self.root.iconbitmap(ICON)
+        self.hidden = self.tray_only
+        self.qr_photo = None
+        self._st = {'local': None, 'pub': None}
+        self._service_paused = False     # 用户按了「一键停止」后置 True，守护循环暂停自愈
+        self.addr_visible = False        # 手动连接地址默认收起，点提示行才展开
+        self._cfg_issues = config_issues()
+        self._probing = False
+        self._build_ui()
+        self._in_zoom = False
+        self._last_w = self.root.winfo_width()
+        self.root.after(120, self._bind_zoom)
+        self.root.after(700, self._watch_size)   # 尺寸看门狗，防止漏发 Configure 导致半屏
+        self.root.update_idletasks()
+        # 托盘
+        hwnd = int(self.root.frame(), 16)
+        self.tray = TrayIcon(hwnd, self.restore, self.show_tray_menu, on_files=self.on_files_dropped)
+        self.tray.install_hook()
+        self.tray.add()
+        self.tray.enable_drop()
+        # 关闭窗口 = 缩到托盘
+        self.root.protocol('WM_DELETE_WINDOW', self.minimize_to_tray)
+        # 启动即守护：拉起 node 桥接服务与本机云代理（后台线程，避免卡 UI）
+        self._need_refresh = False
+        threading.Thread(target=self._bootstrap_services, daemon=True).start()
+        # 周期刷新状态 + 自愈
+        self._probe()
+        self._refresh_status()
+        self.root.after(1500, self._ui_tick)
+        self.root.after(8000, self._loop_status)
+
+    def _ui_tick(self):
+        """主线程定时器：后台服务起好后补一次状态刷新（tkinter 只能在主线程操作）。"""
+        if getattr(self, '_need_refresh', False):
+            self._need_refresh = False
+            try:
+                self._refresh_status()
+            except Exception:
+                pass
+        msg = getattr(self, '_notify_msg', None)
+        if msg:
+            self._notify_msg = None
+            try:
+                self.tray.notify('帮帮豆包', msg)
+            except Exception:
+                pass
+        self.root.after(1500, self._ui_tick)
+
+    def _bootstrap_services(self):
+        try:
+            ensure_node()
+            ensure_cloud_agent()
+        except Exception:
+            pass
+        self._need_refresh = True
+
+    def _ensure_all(self):
+        try:
+            ensure_node()
+            ensure_cloud_agent()
+        except Exception:
+            pass
+
+    def toggle_services(self):
+        """一键开关：开=拉起本机桥接(8787)+云代理；关=全部停掉且暂停自愈。
+
+        关掉时托盘本身不退出，点「一键开启」随时恢复。
+        """
+        if self._service_paused:
+            self._service_paused = False
+            self._st = {'local': None, 'pub': None}
+            threading.Thread(target=self._ensure_all, daemon=True).start()
+        else:
+            self._service_paused = True
+            self._st = {'local': False, 'pub': False}
+            try:
+                shutdown_all()
+            except Exception:
+                pass
+        self._draw_canvas()
+        self.root.after(1200, self._probe)
+        self.root.after(2600, self._draw_canvas)
+
+    # ---------- Aurora Glass Canvas UI ----------
+    def _is_lan(self):
+        try:
+            return bool(IS_LAN)
+        except NameError:
+            return SERVER_URL.startswith('http://')
+
+    def _pill_ok(self):
+        st = getattr(self, '_st', {})
+        l, p = st.get('local'), st.get('pub')
+        if l is False or p is False:
+            return False
+        if l and p:
+            return True
+        return None
+
+    def _status_info(self):
+        """返回 (状态行文字, 颜色)。公网/局域网文案各自适配。"""
+        if getattr(self, '_service_paused', False):
+            return ('服务已停止 ｜ 点上方「一键开启」恢复', '#e8590c')
+        st = getattr(self, '_st', {})
+        mark = lambda v: {True: '正常 √', False: '异常 ×', None: '检测中…'}[v]
+        l, p = st.get('local'), st.get('pub')
+        lan = self._is_lan()
+        label = '局域网' if lan else '云主机'
+        if l is False:
+            color, tip = '#e5484d', '，正在自动修复…'
+        elif l and p:
+            color, tip = '#2f9e44', ''
+        elif l:
+            color, tip = '#e8590c', ('，手机可能未连同一 WiFi' if lan else '，云代理未连接')
+        else:
+            color, tip = '#e8590c', ''
+        text = '本地服务 %s ｜ %s %s%s' % (mark(l), label, mark(p), tip)
+        # 配置有问题时优先红字提示——这类错最典型的症状就是「连上了但对话是空的」
+        issues = getattr(self, '_cfg_issues', None)
+        if issues:
+            return ('%s ｜ 配置：%s' % (text, issues[0]), '#e5484d')
+        return (text, color)
+
+    def _build_ui(self):
+        self.qr_visible = False
+        self._imgs = []
+        self._btn_photos = {}
+        self.canvas = tk.Canvas(self.root, highlightthickness=0, bd=0, bg='#eef2f8')
+        self.canvas.pack(fill='both', expand=True)
+        qr = qrcode.QRCode(version=None, box_size=6, border=2,
+                           error_correction=qrcode.constants.ERROR_CORRECT_M)
+        qr.add_data(PAIR)
+        qr.make(fit=True)
+        self._qr_src = qr.make_image(fill_color='#1f2329', back_color='white').convert('RGB')
+        # 先把布局算完再画：否则 Canvas 还是 1x1，首帧会按 470x548 画在左上角，
+        # 而窗口若从保存的尺寸恢复（比默认大），Tk 不会再发 Configure，画面就永远补不回来。
+        self.root.update_idletasks()
+        self._draw_canvas()
+        self.root.after_idle(self._draw_canvas)
+
+    def _qr_photo(self):
+        size = _px(176)
+        ph = ImageTk.PhotoImage(self._qr_src.resize((size, size), Image.Resampling.LANCZOS))
+        self._imgs.append(ph)
+        return ph
+
+    def _draw_canvas(self):
+        global _UI_SCALE
+        c = self.canvas
+        cw, ch = c.winfo_width(), c.winfo_height()
+        if cw < 100:
+            cw = _DESIGN_W
+        if ch < 100:
+            ch = _DESIGN_H
+        # 记下这一帧是按什么尺寸画的，尺寸看门狗据此判断要不要补画
+        self._drawn_for = (c.winfo_width(), c.winfo_height())
+        need_h = 748 if self.qr_visible else _DESIGN_H
+        # 等比取小：内容永远完整、不变形；窗口几何完全交给用户控制，绝不回写
+        scale = min(cw / float(_DESIGN_W), ch / float(need_h))
+        _UI_SCALE = max(0.7, min(2.6, scale))
+        W, H = _px(470), _px(need_h)
+        ox, oy = (cw - W) // 2, (ch - H) // 2
+        c.delete('all')
+        self._imgs = []
+        self._btn_photos = {}
+
+        def keep(img):
+            self._imgs.append(img)
+            return img
+
+        bg = keep(aurora_background(cw, ch))
+        c.create_image(0, 0, image=bg, anchor='nw')
+
+        mark = keep(brand_mark_image(_px(40)))
+        c.create_image(ox + _px(18), oy + _px(16), image=mark, anchor='nw')
+        sub = '电脑端 · LAN Bridge' if self._is_lan() else '电脑端 · 云主机版'
+        head = keep(header_overlay(W, '帮帮豆包', sub))
+        c.create_image(ox, oy + _px(4), image=head, anchor='nw')
+        ok = self._pill_ok()
+        if self._service_paused:
+            ok, pill_text = False, '已停止'
+        else:
+            pill_text = '已连接' if ok else ('离线' if ok is False else '检测中')
+        pill = keep(status_pill_image(_px(130), _px(30), ok, pill_text))
+        self._pill_photo = pill
+        self._pill_item = c.create_image(ox + W - _px(148), oy + _px(21),
+                                         image=pill, anchor='nw')
+
+        stext, scolor = self._status_info()
+        card = keep(info_card(_px(438), _px(174), stext, scolor,
+                              self._is_lan(), SERVER_URL, TOKEN,
+                              getattr(self, 'addr_visible', False)))
+        self._card_top = oy + _px(72)
+        self._card_item = c.create_image(ox + _px(4), self._card_top, image=card, anchor='nw')
+        c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
+        c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
+
+        btn_y = _px(270)
+        if self.qr_visible:
+            qcard = keep(glass_card(_px(438), _px(204), 20))
+            c.create_image(ox + _px(4), oy + _px(258), image=qcard, anchor='nw')
+            qp = self._qr_photo()
+            c.create_image(ox + (W - _px(176)) // 2, oy + _px(274),
+                           image=qp, anchor='nw')
+            btn_y = _px(486)
+
+        main_label = '■  一键停止服务' if not self._service_paused else '一键开启服务'
+        self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(46),
+                         main_label, self.toggle_services,
+                         'navy' if not self._service_paused else 'green')
+        gy = btn_y + _px(58)
+        auto_on = is_autostart_enabled()
+        items = [
+            ('复制配对信息', self.copy_pair, 'accent'),
+            ('打开服务状态页', self.open_status, 'glass'),
+            ('打开互传文件夹', self.open_transfer, 'green'),
+            ('设置接收文件夹', self.set_transfer_dir, 'purple'),
+            ('收起配对二维码' if self.qr_visible else '显示配对二维码', self.toggle_qr, 'glass'),
+            ('开机自启：已开' if auto_on else '开机自启：关闭',
+             self.toggle_autostart_redraw, 'green' if auto_on else 'gray'),
+        ]
+        for i, (label, cmd, style) in enumerate(items):
+            col, row = i % 2, i // 2
+            x = ox + _px(16) + col * _px(225)
+            y = oy + gy + row * _px(56)
+            self._add_button(x, y, _px(213), _px(46), label, cmd, style)
+
+    def _bind_zoom(self):
+        self.root.bind('<Configure>', self._on_configure)
+
+    def _on_card_click(self, event):
+        """点卡片里的「手动填地址」提示行：展开 / 收起手动连接地址。"""
+        top = getattr(self, '_card_top', 0) + _px(20)
+        rel = event.y - top
+        if getattr(self, 'addr_visible', False):
+            if _px(70) <= rel <= _px(132):
+                self.addr_visible = False
+                self._reclip_card()
+        else:
+            if _px(70) <= rel <= _px(96):
+                self.addr_visible = True
+                self._reclip_card()
+
+    def _on_card_motion(self, event):
+        """鼠标移到「手动填地址」提示行上时变成小手，提示可点。"""
+        top = getattr(self, '_card_top', 0) + _px(20)
+        rel = event.y - top
+        hot = (_px(70) <= rel <= _px(132)) if getattr(self, 'addr_visible', False) \
+            else (_px(70) <= rel <= _px(96))
+        try:
+            self.canvas.config(cursor='hand2' if hot else '')
+        except Exception:
+            pass
+
+    def _reclip_card(self):
+        """只重画信息卡，避免整屏闪一下。"""
+        c = getattr(self, 'canvas', None)
+        if c is None or not hasattr(self, '_card_item'):
+            self._draw_canvas()
+            return
+        stext, scolor = self._status_info()
+        card = info_card(_px(438), _px(174), stext, scolor,
+                         self._is_lan(), SERVER_URL, TOKEN,
+                         getattr(self, 'addr_visible', False))
+        self._imgs.append(card)
+        c.itemconfig(self._card_item, image=card)
+
+    def _watch_size(self):
+        """尺寸看门狗：Canvas 实际尺寸与上一帧绘制尺寸不一致就补画。
+
+        有些情况下（首次映射、从保存的 geometry 恢复、系统缩放切换）Tk 会漏发
+        Configure，表现为内容只画在左上角、旁边留一大片空白且永不恢复。
+        这里每秒兜一次，保证画面始终保持满铺。
+        """
+        try:
+            c = self.canvas
+            if (c.winfo_width(), c.winfo_height()) != getattr(self, '_drawn_for', None):
+                self._draw_canvas()
+        except Exception:
+            pass
+        finally:
+            try:
+                self.root.after(1000, self._watch_size)
+            except Exception:
+                pass
+
+    def _on_configure(self, event):
+        """窗口尺寸变化 -> 防抖重绘；重绘绝不写 geometry，杜绝窗口瞬移。"""
+        if event.widget is not self.root or getattr(self, '_in_zoom', False):
+            return
+        job = getattr(self, '_zoom_job', None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._zoom_job = self.root.after(90, self._do_zoom)
+        self._schedule_size_save()
+
+    def _schedule_size_save(self):
+        """拖拽缩放停下来 900ms 后把尺寸记到配置里（防抖，避免频繁写盘）。"""
+        job = getattr(self, '_size_job', None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._size_job = self.root.after(900, self._do_size_save)
+
+    def _do_size_save(self):
+        self._size_job = None
+        if getattr(self, 'hidden', False):
+            return          # 缩在托盘里时 winfo 拿到的是假尺寸，不能存
+        try:
+            w, h = self.root.winfo_width(), self.root.winfo_height()
+        except Exception:
+            return
+        save_window_size(w, h)
+
+    def _do_zoom(self):
+        self._zoom_job = None
+        self._in_zoom = True
+        try:
+            self._draw_canvas()
+        finally:
+            self._in_zoom = False
+
+    def _apply_zoom(self):
+        self._do_zoom()
+
+    def _add_button(self, x, y, w, h, label, cmd, style):
+        """画一个胶囊按钮并绑定点击/hover；每个事件只绑一次，避免覆盖。"""
+        c = self.canvas
+        normal = pill_image(w, h, label, style, False)
+        hover = pill_image(w, h, label, style, True)
+        self._imgs.append(normal)
+        self._imgs.append(hover)
+        item = c.create_image(x, y, image=normal, anchor='nw')
+        self._btn_photos[item] = (normal, hover)
+        c.tag_bind(item, '<Button-1>', lambda e, fn=cmd: fn())
+        c.tag_bind(item, '<Enter>', lambda e, it=item: self._btn_hover(it, True))
+        c.tag_bind(item, '<Leave>', lambda e, it=item: self._btn_hover(it, False))
+
+    def _btn_hover(self, item, on):
+        pair = self._btn_photos.get(item)
+        if pair:
+            self.canvas.itemconfig(item, image=pair[1] if on else pair[0])
+
+    def _refresh_status(self):
+        """更新状态胶囊与卡片内的状态文字（都用 PIL 重渲染图片）。"""
+        c = getattr(self, 'canvas', None)
+        if c is None:
+            return
+        ok = self._pill_ok()
+        if getattr(self, '_service_paused', False):
+            ok, ptext = False, '已停止'
+        else:
+            ptext = '已连接' if ok else ('离线' if ok is False else '检测中')
+        new_pill = status_pill_image(_px(130), _px(30), ok, ptext)
+        self._imgs.append(new_pill)
+        self._pill_photo = new_pill
+        if hasattr(self, '_pill_item'):
+            c.itemconfig(self._pill_item, image=new_pill)
+        stext, scolor = self._status_info()
+        new_card = info_card(_px(438), _px(174), stext, scolor, self._is_lan(), SERVER_URL, TOKEN,
+                             getattr(self, 'addr_visible', False))
+        self._imgs.append(new_card)
+        if hasattr(self, '_card_item'):
+            c.itemconfig(self._card_item, image=new_card)
+
+    def _probe(self):
+        """后台线程探测本地+公网状态，避免卡界面。"""
+        if getattr(self, '_probing', False):
+            return
+        self._probing = True
+        def work():
+            try:
+                self._st['local'] = local_status()
+                self._st['pub'] = public_status()
+            finally:
+                self._probing = False
+                self._need_refresh = True
+        threading.Thread(target=work, daemon=True).start()
+
+    def _loop_status(self):
+        # 自愈：本地服务挂了要拉起；云代理掉了也要拉起（云主机版一键守护）
+        # 注意：这里任何异常都不能打断重排，否则守护循环会永久停摆
+        try:
+            if not getattr(self, '_service_paused', False):
+                if not local_status(1.0) or not _agent_pids():
+                    threading.Thread(target=self._ensure_all, daemon=True).start()
+            self._probe()
+        except Exception:
+            pass
+        finally:
+            try:
+                self.root.after(20000, self._loop_status)
+            except Exception:
+                pass
+
+    def copy_pair(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(PAIR)
+        messagebox.showinfo('已复制', '配对信息已复制，可在 APP 里粘贴配置。\n\n' + PAIR)
+
+    def copy_download(self):
+        # 云主机版：云端只暴露 /apk（带 token 转发到本机取安装包），/getapp 已不适用
+        url = api_url('/apk?token=' + TOKEN)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(url)
+        messagebox.showinfo('已复制下载地址',
+                            '用手机浏览器打开下面的地址即可下载安装 APK：\n\n' + url)
+
+    def open_status(self):
+        import webbrowser
+        # format=html 让本机服务直接返回一张看得懂的状态面板，而不是一屏 JSON
+        webbrowser.open(api_url('/api/status?token=' + TOKEN + '&format=html'))
+
+    def toggle_qr(self):
+        """显示/隐藏配对二维码（重绘 Canvas）。"""
+        self.qr_visible = not self.qr_visible
+        self._draw_canvas()
+
+    def set_transfer_dir(self):
+        """在软件里指定接收文件夹（两版共用配置），保存后重启服务使新目录生效。"""
+        from tkinter import filedialog
+        cur = get_transfer_dir()
+        initial = cur if os.path.isdir(cur) else None
+        d = filedialog.askdirectory(title='选择接收文件夹（手机传来的文件存这里）', initialdir=initial)
+        if not d:
+            return
+        d = os.path.abspath(d)
+        s = load_settings()
+        s['transfer_dir'] = d
+        if not save_settings(s):
+            messagebox.showerror('保存失败', '无法写入配置：' + CONFIG_FILE)
+            return
+        try:
+            os.makedirs(get_auto_dir(), exist_ok=True)
+        except Exception:
+            pass
+        threading.Thread(target=self._restart_node_only, daemon=True).start()
+        messagebox.showinfo('已设置',
+                            '接收文件夹已设为：\n%s\n\n手机上传、电脑拖放的文件都会存到这里。\n正在重启服务使设置生效…' % d)
+
+    def _restart_node_only(self):
+        """只重启 8787 上的 node，让新的 BRIDGE_TRANSFER_DIR 生效（不动云代理）。"""
+        try:
+            out = subprocess.check_output(['netstat', '-ano', '-p', 'TCP'],
+                                          creationflags=CREATE_NO_WINDOW, timeout=10)
+            pids = set()
+            for line in out.decode('latin1').splitlines():
+                if ':8787' in line and 'LISTENING' in line:
+                    parts = line.split()
+                    if parts:
+                        pids.add(parts[-1])
+            for pid in pids:
+                subprocess.run(['taskkill', '/F', '/PID', pid],
+                               creationflags=CREATE_NO_WINDOW, timeout=10)
+        except Exception:
+            pass
+        time.sleep(1.2)
+        try:
+            ensure_node()
+        except Exception:
+            pass
+        self._need_refresh = True
+        self._notify_msg = '接收文件夹设置已生效'
+
+    def open_transfer(self):
+        """打开传输目录：把文件放进去，手机 APP「互传」页即可下载。"""
+        import subprocess as sp
+        folder = get_transfer_dir()
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except Exception:
+            pass
+        try:
+            sp.Popen(['explorer', folder], creationflags=CREATE_NO_WINDOW)
+        except Exception:
+            self.tray.notify('帮帮豆包', '打开失败，请手动打开：' + folder)
+
+    def on_files_dropped(self, paths):
+        """拖入窗口的文件 -> 复制到 transfer/auto，手机 APP 自动拉取到 Download/helpdoubao。"""
+        import shutil
+        import time as _t
+        ok = 0
+        fail = []
+        try:
+            os.makedirs(get_auto_dir(), exist_ok=True)
+        except Exception as e:
+            self._notify_msg = '建传输目录失败：' + str(e)
+            return
+        for src in paths:
+            if not os.path.exists(src):
+                continue
+            try:
+                name = os.path.basename(src)
+                name = name.replace('/', '_').replace('\\', '_')
+                if os.path.isdir(name if False else src):
+                    # 目录：打包成 zip
+                    import zipfile
+                    base = os.path.splitext(name)[0]
+                    dest = os.path.join(get_auto_dir(), base + '.zip')
+                    n = 1
+                    while os.path.exists(dest):
+                        dest = os.path.join(get_auto_dir(), base + '_%d.zip' % n); n += 1
+                    with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as zf:
+                        for dp, dns, fns in os.walk(src):
+                            for fn in fns:
+                                fp = os.path.join(dp, fn)
+                                zf.write(fp, os.path.relpath(fp, os.path.dirname(src)))
+                    ok += 1
+                else:
+                    dest = os.path.join(get_auto_dir(), name)
+                    if os.path.abspath(dest) == os.path.abspath(src):
+                        continue
+                    if os.path.exists(dest):
+                        stem, ext = os.path.splitext(name)
+                        dest = os.path.join(get_auto_dir(), stem + '_' + str(int(_t.time())) + ext)
+                    shutil.copy2(src, dest)
+                    ok += 1
+            except Exception as e:
+                fail.append(os.path.basename(src) + ':' + str(e))
+        msg = '已加入 %d 个文件，手机将自动收到' % ok
+        if fail:
+            msg += '（%d 个失败：%s）' % (len(fail), fail[0][:40])
+        self._notify_msg = msg
+        self._need_refresh = True
+
+    def restart_service(self):
+        if messagebox.askyesno('重启服务', '重启桥接服务？会短暂中断连接。'):
+            def work():
+                # 只杀占用 8787 端口的那一个进程（绝不误杀其它 node）
+                try:
+                    out = subprocess.check_output(['netstat', '-ano', '-p', 'TCP'],
+                                                  creationflags=CREATE_NO_WINDOW, timeout=10)
+                    pids = set()
+                    for line in out.decode('latin1').splitlines():
+                        if ':8787' in line and 'LISTENING' in line:
+                            parts = line.split()
+                            if parts:
+                                pids.add(parts[-1])
+                    for pid in pids:
+                        subprocess.run(['taskkill', '/F', '/PID', pid],
+                                       creationflags=CREATE_NO_WINDOW, timeout=10)
+                except Exception:
+                    pass
+                time.sleep(1.5)
+                self._ensure_all()
+                self._need_refresh = True
+                self._notify_msg = '服务已重启'
+            threading.Thread(target=work, daemon=True).start()
+            self.tray.notify('帮帮豆包', '正在重启服务…')
+
+    def minimize_to_tray(self):
+        # 关掉窗口前先把当前大小记下来，下次打开还是这个尺寸
+        try:
+            save_window_size(self.root.winfo_width(), self.root.winfo_height())
+        except Exception:
+            pass
+        self.root.withdraw()
+        self.hidden = True
+        self.tray.notify('帮帮豆包', '已缩到托盘，双击图标可恢复')
+
+    def restore(self):
+        if self.hidden:
+            self.root.deiconify()
+            self.root.lift()
+            self.hidden = False
+
+    def toggle_autostart(self):
+        """一键切换开机自启（绑定程序启动）。"""
+        want = not is_autostart_enabled()
+        now = set_autostart(want)
+        if now == want:
+            self.tray.notify('帮帮豆包（云主机版）',
+                             '已开启：下次开机自动启动' if now else '已关闭开机自启')
+            return now == want
+        else:
+            messagebox.showwarning('设置失败', '开机自启设置未生效，可能被安全软件拦截。')
+            return False
+
+    def toggle_autostart_redraw(self):
+        """主界面开关：切换自启后立刻重绘，刷新按钮文案。"""
+        ok = self.toggle_autostart()
+        if ok:
+            self._draw_canvas()
+
+    def show_tray_menu(self):
+        auto = is_autostart_enabled()
+        paused = getattr(self, '_service_paused', False)
+        sel = self.tray.popup_menu([
+            (1, '显示主窗口'),
+            (3, ('一键开启服务' if paused else '■ 一键停止服务')),
+            (2, '复制配对信息'),
+            (5, '打开互传文件夹'),
+            (6, '设置接收文件夹'),
+            (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
+            (4, '退出'),
+        ])
+        if sel == 1:
+            self.root.after(0, self.restore)
+        elif sel == 2:
+            self.root.after(0, self.copy_pair)
+        elif sel == 5:
+            self.root.after(0, self.open_transfer)
+        elif sel == 6:
+            self.root.after(0, self.set_transfer_dir)
+        elif sel == 7:
+            self.root.after(0, self.toggle_autostart)
+        elif sel == 3:
+            self.root.after(0, self.toggle_services)
+        elif sel == 4:
+            self.root.after(0, self.quit)
+
+    def quit(self):
+        # 关闭所有通道：node 桥接服务 + 本机云代理，避免残留占端口
+        try:
+            save_window_size(self.root.winfo_width(), self.root.winfo_height())
+        except Exception:
+            pass
+        try:
+            shutdown_all()
+        except Exception:
+            pass
+        try:
+            self.tray.remove()
+        except Exception:
+            pass
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+# ---------- 开机自启（注册表 Run 键，绑定程序启动）----------
+AUTOSTART_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
+AUTOSTART_NAME = 'BangBangDoubao'
+
+
+def _autostart_cmd():
+    """返回写入注册表的启动命令：pythonw + 本脚本，带 --tray-only 只驻留托盘。"""
+    pyw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+    if not os.path.exists(pyw):
+        pyw = sys.executable
+    return '"%s" "%s" --tray-only' % (pyw, os.path.abspath(__file__))
+
+
+def is_autostart_enabled():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_KEY) as k:
+            v, _ = winreg.QueryValueEx(k, AUTOSTART_NAME)
+            return bool(v)
+    except Exception:
+        return False
+
+
+def set_autostart(enable):
+    """开启/关闭开机自启。返回设置后的状态。"""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_KEY, 0,
+                            winreg.KEY_SET_VALUE) as k:
+            if enable:
+                winreg.SetValueEx(k, AUTOSTART_NAME, 0, winreg.REG_SZ, _autostart_cmd())
+            else:
+                try:
+                    winreg.DeleteValue(k, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+    except Exception:
+        pass
+    return is_autostart_enabled()
+
+
+def acquire_single_instance():
+    """开机自启 + 手动双击可能同时触发，用命名互斥保证只有一个托盘程序。"""
+    k32 = ctypes.windll.kernel32
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
+    k32.CreateMutexW.restype = w.HANDLE
+    m = k32.CreateMutexW(None, False, 'Local\\BangBangDoubaoTray')
+    if not m or k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        return False
+    return True   # 句柄留在全局变量里，防止被 GC 释放
+
+
+import atexit
+atexit.register(shutdown_all)
+
+if __name__ == '__main__':
+    if not acquire_single_instance():
+        sys.exit(0)
+    app = App()
+    app.run()

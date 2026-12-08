@@ -1,0 +1,6 @@
+{
+  "relayUrl": "https://把这里换成部署后的云服务域名.workbuddy.link",
+  "agentToken": "YOUR-AGENT-TOKEN",
+  "localPort": 8787,
+  "localToken": "YOUR-USER-TOKEN"
+}

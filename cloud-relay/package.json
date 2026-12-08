@@ -1,0 +1,16 @@
+{
+  "name": "bangbang-doubao-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "帮帮豆包云端中转站：把手机请求转发给本机代理执行，替代 Cloudflare 隧道",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "main": "server.js",
+  "engines": {
+    "node": ">=16"
+  },
+  "dependencies": {
+    "@tencent-ai/workbuddy-cloud-sdk": "^0.1.4-dev.5fb1ada.202612071131"
+  }
+}

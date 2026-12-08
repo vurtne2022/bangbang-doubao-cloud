@@ -1,0 +1,12 @@
+请创建一个定时任务，每 2 分钟执行一次以下检查：
+
+读取文件 C:\Users\Administrator\WorkBuddy\2026-12-07-16-13-03\doubao-bridge\inbox.json。
+这是一个 JSON 数组，里面每条记录有一个 text 字段和 status 字段。
+
+1. 如果文件不存在或数组为空，什么都不做。
+2. 找出所有 status 为 "pending" 的记录。
+3. 如果没有 pending 记录，什么都不做。
+4. 对每条 pending 记录：把它的 text 内容当作用户给你的新指令来执行，并把该记录的 status 从 "pending" 改为 "taken"，同时把 takenAt 改成当前时间（ISO 格式），然后写回该文件。
+5. 执行完成后，把结果正常回复在当前对话里即可。
+
+注意：只修改 status 和 takenAt 两个字段，不要改动 text 和其他记录。

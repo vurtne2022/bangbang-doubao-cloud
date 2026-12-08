@@ -1,0 +1,48 @@
+# ============ 本地私有配置（含 sharecode / 令牌 / 云数据库 key，绝不提交）============
+cloud-relay/relay.config.json
+cloud-agent/config.json
+
+# ============ 用户运行时数据 ============
+transfer/
+conversations.json
+command_queue.json
+inbox.json
+_msgs*.json
+_blocks.txt
+_uia_dump*.txt
+
+# ============ 日志 ============
+*.log
+
+# ============ 缓存 ============
+__pycache__/
+*.pyc
+node_modules/
+
+# ============ 已下线的 Cloudflare 隧道方案（云主机版不再使用）============
+cloudflared.exe
+config.yml
+named_tunnel.log
+cf-named-run.bat
+node-server-run.bat
+start.bat
+start.ps1
+
+# ============ 临时调试脚本与备份 ============
+*.bak*
+_*.js
+_*.ps1
+_*.txt
+_*.json
+_*.png
+_tray_*
+%SystemDrive%/
+
+# ============ 构建产物 / 签名密钥（APK 内嵌本机配对信息，不公开）============
+*.apk
+*.apk.idsig
+*.keystore
+app/build/
+
+# ============ 打包产物 ============
+*.zip

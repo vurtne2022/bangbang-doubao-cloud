@@ -1,0 +1,26 @@
+{
+  "_readme": "模板：复制本文件为 relay.config.json 后按自己环境填写。共 6 个值要改，其余保持默认。",
+
+  "_1_relayUrl": "你部署出来的中转站域名（WorkBuddy「发布为应用」成功后给的地址）。",
+  "relayUrl": "https://你的应用名.app.workbuddy.host",
+
+  "_2_sharecode": "打开上面的域名，平台网关会要求 ?sharecode=XXXXXXX，把这个码填这里。",
+  "sharecode": "在这里填平台给你的 sharecode",
+
+  "_3_userToken": "手机 ↔ 云端 的口令。建议改成自己的随机串，别用默认值。改完手机要重新扫码。",
+  "userToken": "改成 20 位以上随机串",
+
+  "_4_agentToken": "云代理 ↔ 云端 的口令，只在本机用，同样改成随机串。",
+  "agentToken": "改成 20 位以上随机串",
+
+  "_5_localToken": "云代理 ↔ 本机桥接 的口令。可与 userToken 相同，也可另设。",
+  "localToken": "改成 20 位以上随机串",
+
+  "_6_cloud": "打开 WorkBuddy 设置—数据管理—应用，找到你新建的应用，抄 endpoint 和 publishableKey。",
+  "cloud": {
+    "endpoint": "https://你的应用名.app.workbuddy.host",
+    "publishableKey": "wbpk_你的应用ID_后面一长串"
+  },
+
+  "jobTimeoutMs": 55000
+}
