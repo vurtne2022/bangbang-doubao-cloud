@@ -468,6 +468,16 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   function isLanAddr(b){ return _LAN_RE.test(String(b||'')); }
   function saveBase(k,v){ try{localStorage.setItem(k,v);}catch(e){} }
 
+  // 当前是不是 WiFi/有线：蜂窝网络下就没必要去找局域网了（省电）。
+  // 拿不到网络类型时返回 true（退化成原来的行为，不影响可用性）。
+  function onWifi(){
+    try{
+      var c=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
+      if(!c||!c.type) return true;
+      return c.type==='wifi'||c.type==='ethernet';
+    }catch(e){ return true; }
+  }
+
   // 轻量探活：只打 /healthz，1.x 秒没回应就当不通（不会拖住界面）
   function pingBase(b, ms){
     return new Promise(function(res){
@@ -551,7 +561,8 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       });
       return;
     }
-    // 当前在云主机：最多每 25 秒探一次局域网
+    // 当前在云主机：只有连着 WiFi 才去找局域网（蜂窝下白探会耗电）
+    if(!onWifi()) return;
     if(Date.now()-_lastLanTry < 25000) return;
     _lastLanTry=Date.now();
     _probing=true;
