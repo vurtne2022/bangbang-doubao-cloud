@@ -52,6 +52,29 @@
 
 ---
 
+## 界面预览
+
+v3.3 安卓端实机截图（点击图片查看原图）。手机端共五个页签：**对话 / 下指令 / 截图 / 互传 / 文件**。
+
+<table>
+  <tr>
+    <td align="center"><b>对话 · 会话与消息</b><br><img src="docs/screenshots/01-chat-messages.jpg" width="250" alt="对话页：会话列表与消息"><br>切换会话、读全文、复制全文</td>
+    <td align="center"><b>对话 · 字号与展开</b><br><img src="docs/screenshots/02-chat-fontsize.jpg" width="250" alt="对话页：字号切换"><br>小字 / 标准 / 大字三档</td>
+  </tr>
+  <tr>
+    <td align="center"><b>下指令</b><br><img src="docs/screenshots/03-command.jpg" width="250" alt="下指令页：文件队列与直接输入"><br>文件队列（写入 inbox.json）或直接输入</td>
+    <td align="center"><b>截图</b><br><img src="docs/screenshots/04-screenshot.jpg" width="250" alt="截图页：豆包窗口截图"><br>整窗 / 仅结果区，点图全屏放大</td>
+  </tr>
+  <tr>
+    <td align="center"><b>互传</b><br><img src="docs/screenshots/05-transfer.jpg" width="250" alt="互传页：双向传文件"><br>电脑 → 手机取文件、手机 → 电脑上传</td>
+    <td>每张截图顶部的「连接设置」会实时显示当前链路：<br><code>WiFi 直连 · 192.168.x.x:8787</code><br>或云主机中转。勾选「自动切换」后，离开 WiFi 自动回落云主机，回到同一 WiFi 又自动切回直连，不用手动改地址。</td>
+  </tr>
+</table>
+
+> 截图里出现的是本机局域网 IP 与中转站域名，仅作演示；**配对链接（含 <code>sharecode</code> / token）请勿公开**。
+
+---
+
 ## 三步跑起来
 
 ### 1. 配中转站
@@ -150,6 +173,8 @@ doubao-bridge/
 │   ├── AndroidManifest.xml
 │   └── build.ps1             离线打包（aapt2 + javac + d8 + apksigner）
 │
+├── docs/screenshots/         README 里的界面截图（5 张）
+│
 ├── cloud-relay/              云端中转站（部署到 WorkBuddy 云主机）
 │   ├── server.js
 │   ├── db.js
@@ -186,7 +211,7 @@ doubao-bridge/
 - **只在 Windows 上跑**：对话读取依赖 UI Automation，豆包窗口最小化到托盘时读不到，需要先显示窗口。
 - **豆包必须是桌面版且已登录**，界面结构变化可能导致解析失效。
 - **一对一设计**：一套中转站服务一台电脑。多人用要各自部署。
-- **APK 未随仓库发布**：安装包里内嵌了配对兜底值，请按 `app/build.ps1` 自己构建，构建前先改 `app/assets/index.html` 里的默认值。
+- **APK 未随仓库发布**：请按 `app/build.ps1` 自己构建。v3.3 起 APK 不内置任何地址或 sharecode，配对信息全部由扫码 / 手动填地址写入。
 - 截图需要交互式桌面会话，以服务方式后台运行时可能失败，此时用「对话全文」。
 
 ---
