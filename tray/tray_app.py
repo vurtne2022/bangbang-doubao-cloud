@@ -257,7 +257,7 @@ def collapsed_bar_image(w, h, count):
         d.text((_px(26) * s, _px(9) * s), '在线设备 · 一起帮版',
                font=_font(14, True, s), fill=(19, 33, 61, 255))
         f = _font(12, False, s)
-        txt = '%d 台在线 · 点右上角状态按钮看说明' % count
+        txt = '%d 台在线 · 点右上角状态按钮扫码' % count
         bb = d.textbbox((0, 0), txt, font=f)
         d.text(((w - _px(14)) * s - (bb[2] - bb[0]), _px(11) * s), txt,
                font=f, fill=(47, 102, 214, 255))
@@ -1132,23 +1132,25 @@ class App:
             c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
             self._draw_device_grid(c, ox, oy, keep)
         else:
-            stext, scolor = self._status_info()
-            card = keep(info_card(_px(438), _px(174), stext, scolor,
-                                  self._is_lan(), SERVER_URL, TOKEN,
-                                  getattr(self, 'addr_visible', False),
-                                  *self._lan_args(), badge='一起帮版'))
-            self._card_item = c.create_image(ox + _px(4), self._card_top, image=card, anchor='nw')
-            c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
-            c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
+            # 一起帮版：展开后只给二维码，扫码即配对；地址/令牌/手动填地址都不再展示
+            qcard = keep(glass_card(_px(438), _px(390), 20))
+            self._card_item = c.create_image(ox + _px(4), oy + _px(72),
+                                             image=qcard, anchor='nw')
+            qp = self._qr_photo()
+            c.create_image(ox + (W - _px(176)) // 2, oy + _px(104),
+                           image=qp, anchor='nw')
+            c.create_text(ox + W // 2, oy + _px(310),
+                          text='用「帮帮豆包」APP 扫码配对', anchor='n',
+                          fill='#28406e', font=('Microsoft YaHei', max(9, _px(14))))
+            c.create_text(ox + W // 2, oy + _px(340),
+                          text='连上后会自动出现在设备列表里', anchor='n',
+                          fill='#5c6a86', font=('Microsoft YaHei', max(8, _px(11))))
+            c.create_text(ox + W // 2, oy + _px(374),
+                          text='点右上角状态按钮可返回设备列表', anchor='n',
+                          fill='#75849f', font=('Microsoft YaHei', max(8, _px(10))))
             self._device_hits = []
 
         btn_y = _px(486)
-        if not collapsed:
-            qcard = keep(glass_card(_px(438), _px(204), 20))
-            c.create_image(ox + _px(4), oy + _px(258), image=qcard, anchor='nw')
-            qp = self._qr_photo()
-            c.create_image(ox + (W - _px(176)) // 2, oy + _px(274),
-                           image=qp, anchor='nw')
 
         main_label = '■  一键停止服务' if not self._service_paused else '一键开启服务'
         self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(46),
@@ -1156,14 +1158,12 @@ class App:
                          'navy' if not self._service_paused else 'green')
         gy = btn_y + _px(58)
         auto_on = is_autostart_enabled()
-        # 一起帮版：下方工具栏统一白底蓝字细边框（与「显示配对说明」一致）
+        # 一起帮版：去掉「复制配对信息」「显示配对说明」，剩下 4 个重排为 2×2
+        # （配对只靠右上角状态按钮展开的二维码）
         items = [
-            ('复制配对信息', self.copy_pair, 'glass'),
             ('打开服务状态页', self.open_status, 'glass'),
             ('打开互传文件夹', self.open_transfer, 'glass'),
             ('设置接收文件夹', self.set_transfer_dir, 'glass'),
-            ('显示配对说明' if collapsed else '收起说明 · 显示设备',
-             self.toggle_collapse, 'glass'),
             ('开机自启：已开' if auto_on else '开机自启：关闭',
              self.toggle_autostart_redraw, 'glass'),
         ]
@@ -1413,18 +1413,8 @@ class App:
             pass
 
     def _reclip_card(self):
-        """只重画信息卡，避免整屏闪一下。"""
-        c = getattr(self, 'canvas', None)
-        if c is None or not hasattr(self, '_card_item') or getattr(self, 'card_collapsed', False):
-            self._draw_canvas()
-            return
-        stext, scolor = self._status_info()
-        card = info_card(_px(438), _px(174), stext, scolor,
-                         self._is_lan(), SERVER_URL, TOKEN,
-                         getattr(self, 'addr_visible', False), *self._lan_args(),
-                         badge='一起帮版')
-        self._imgs.append(card)
-        c.itemconfig(self._card_item, image=card)
+        """状态刷新时整屏重画：设备页 / 二维码页都由 _draw_canvas 统一绘制。"""
+        self._draw_canvas()
 
     def _watch_size(self):
         """尺寸看门狗：Canvas 实际尺寸与上一帧绘制尺寸不一致就补画。
@@ -1758,8 +1748,8 @@ class App:
             (6, '设置接收文件夹'),
             (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
             (8, '放行局域网端口（防火墙）'),
-            (9, ('显示配对说明' if getattr(self, 'card_collapsed', False)
-                 else '收起说明（显示设备）')),
+            (9, ('显示配对二维码' if getattr(self, 'card_collapsed', False)
+                 else '收起二维码（显示设备）')),
             (4, '退出'),
         ])
         if sel == 1:

@@ -217,6 +217,30 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
 .tabs button .badge-new{display:inline-block;background:#ff6b6b;color:#fff;font-size:9px;border-radius:8px;
   padding:1px 5px;vertical-align:top;margin-left:2px}
 .hidden{display:none!important}
+/* ---- 一起帮版：所有卡片右上角收起 ---- */
+.card{position:relative}
+.card-fold{position:absolute;right:12px;top:12px;width:28px;height:28px;padding:0;
+  display:flex;align-items:center;justify-content:center;border-radius:9px;
+  background:rgba(255,255,255,.62);color:var(--muted);border:1px solid rgba(22,42,86,.12);
+  box-shadow:none;font-size:13px;line-height:1}
+.card-fold svg{width:15px;height:15px;transition:transform .18s}
+.card.folded>*:not(h2):not(.card-fold){display:none!important}
+.card.folded{padding-bottom:13px}
+.card.folded h2{margin-bottom:0;padding-right:34px}
+.card.folded .card-fold svg{transform:rotate(180deg)}
+/* ---- 设备互传：图标网格（点图标即选文件） ---- */
+.dev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));gap:10px;margin-top:12px}
+.dev-tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;min-height:104px;padding:12px 6px;border-radius:16px;text-align:center;
+  font-size:12px;font-weight:600;color:var(--accent-text);
+  background:rgba(255,255,255,.66);border:1px solid rgba(255,255,255,.8);
+  box-shadow:0 4px 12px -8px rgba(20,44,98,.32),inset 0 1px 0 rgba(255,255,255,.9)}
+.dev-tile:active{transform:scale(.97)}
+.dev-tile.sending{opacity:.55}
+.dev-tile .dev-ico{width:38px;height:38px;color:var(--accent-text)}
+.dev-tile .dev-ico svg{width:100%;height:100%}
+.dev-tile .dev-dot{position:absolute;right:10px;top:10px;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.dev-tile .dev-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dlg-send{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
 @media (min-width:600px){.au-page{max-width:560px;margin:0 auto}}
 @media (prefers-reduced-motion:reduce){.voice-pill .vp-wave i{animation:none}}
@@ -332,17 +356,13 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
 
     <!-- 文件互传 -->
     <div id="tab-transfer" class="hidden">
-      <section class="card au-glass">
+      <section class="card au-glass" id="devShareCard">
         <h2><span class="bar"></span>设备之间互传</h2>
-        <div class="note" style="margin-top:0">选一台在线设备，一次选多个文件发过去。同一 WiFi 不限大小；走云主机时单文件限 1MB。</div>
-        <div id="devList"><div class="empty">正在查找设备…</div></div>
-        <div class="row" style="margin-top:10px">
-          <label class="pick-btn" for="devFiles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> 选择文件（可多选）</label>
-          <input type="file" id="devFiles" multiple style="display:none">
-        </div>
-        <div class="picked" id="devPicked">未选择文件</div>
-        <button class="primary" id="btnDevSend" style="width:100%;margin-top:10px">请先选择设备</button>
-        <div class="note" id="devSendHint"></div>
+        <div class="note" style="margin-top:0">点设备图标 → 选文件（可多选）→ 自动发送。手机存到 helpdoubao，电脑存到电脑版设定的接收文件夹。</div>
+        <div id="devGrid" class="dev-grid"><div class="empty">正在查找设备…</div></div>
+        <input type="file" id="devFiles" multiple style="display:none">
+        <div class="picked" id="devPicked"></div>
+        <div class="note" id="devSendHint">点上面的设备图标选文件，可多选，选完自动发送。同一 WiFi 不限大小；云主机链路单文件限 1MB。</div>
       </section>
       <section class="card au-glass">
         <h2><span class="bar"></span>我收到的文件</h2>
@@ -1288,7 +1308,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   // ================= 一起帮版：设备身份 / 在线互传 =================
   var DEV_RELAY_MAX=1024*1024;
   var devId='',devName='',devList=[],devTarget='',devFiles=[];
-  var devTimer=null,devBusy=false,devInboxBusy=false,devInboxLast=-1;
+  var devTimer=null,devBusy=false,devInboxBusy=false,devInboxLast=-1,devSendBusy=false;
 
   function guessModel(){
     var ua=navigator.userAgent||'';
@@ -1321,33 +1341,46 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     for(var i=0;i<devList.length;i++)if(devList[i].id===devTarget)return devList[i].name||'未命名';
     return '';
   }
+  function devTileSvg(isPc){
+    return isPc
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M10.5 5.5h3"/><circle cx="12" cy="18" r=".8" fill="currentColor" stroke="none"/></svg>';
+  }
   function updateDevSendBtn(){
-    var b=$('btnDevSend');
-    if(b)b.textContent=devTargetName()?('发给：'+devTargetName()):'请先选择设备';
+    var el=$('devSendHint');
+    if(el&&!devSendBusy){
+      el.textContent=devTarget
+        ? '已选「'+devTargetName()+'」· 选好文件会自动发送'
+        : '点上面的设备图标选文件，可多选，选完自动发送。同一 WiFi 不限大小；云主机链路单文件限 1MB。';
+    }
   }
   function renderDevList(){
-    var box=$('devList');if(!box)return;
-    var others=[];
-    for(var i=0;i<devList.length;i++)if(devList[i].id!==devId)others.push(devList[i]);
-    if(!others.length){
-      box.innerHTML='<div class="empty">只有这一台设备在线 · 让另一台手机也打开 APP 连到同一个服务</div>';
-      devTarget='';updateDevSendBtn();return;
-    }
+    var box=$('devGrid');if(!box)return;
+    var targets=[];
+    for(var i=0;i<devList.length;i++)if(devList[i].id!==devId)
+      targets.push({id:devList[i].id,name:devList[i].name||'未命名',pc:false});
+    targets.push({id:'pc',name:'这台电脑',pc:true});   // 电脑端收件目录由电脑版指定
     var alive=false;
-    for(var k=0;k<others.length;k++)if(others[k].id===devTarget)alive=true;
-    if(!alive&&devTarget!=='all'&&devTarget!=='pc')devTarget=others[0].id;
-    var html='<div class="dev-chips">';
-    for(var j=0;j<others.length;j++){
-      var d=others[j],on=(devTarget===d.id);
-      html+='<button type="button" class="dev-chip'+(on?' on':'')+'" data-dev="'+esc(d.id)+'">'+
-        '<span class="dev-dot"></span>'+esc(d.name||'未命名')+'</button>';
+    for(var k=0;k<targets.length;k++)if(targets[k].id===devTarget)alive=true;
+    if(!alive)devTarget='';
+    var html='';
+    for(var j=0;j<targets.length;j++){
+      var t=targets[j];
+      html+='<button type="button" class="dev-tile" data-dev="'+esc(t.id)+'">'+
+        '<span class="dev-dot"></span>'+
+        '<span class="dev-ico">'+devTileSvg(t.pc)+'</span>'+
+        '<span class="dev-name">'+esc(t.name)+'</span></button>';
     }
-    html+='<button type="button" class="dev-chip'+(devTarget==='all'?' on':'')+'" data-dev="all">全部设备</button>';
-    html+='<button type="button" class="dev-chip'+(devTarget==='pc'?' on':'')+'" data-dev="pc">这台电脑</button>';
-    html+='</div>';
     box.innerHTML=html;
     box.querySelectorAll('[data-dev]').forEach(function(b){
-      b.onclick=function(){devTarget=b.getAttribute('data-dev');renderDevList();updateDevSendBtn();};
+      b.onclick=function(){
+        if(!server){toast('请先连接服务');return;}
+        if(devSendBusy){toast('正在发送，请稍候');return;}
+        devTarget=b.getAttribute('data-dev');
+        try{$('devFiles').value='';}catch(e){}
+        updateDevSendBtn();
+        $('devFiles').click();          // 点图标直接打开本机文件管理器
+      };
     });
     updateDevSendBtn();
   }
@@ -1431,15 +1464,18 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     var fs=this.files||[];
     devFiles=[];
     for(var i=0;i<fs.length;i++)devFiles.push(fs[i]);
-    if(!devFiles.length){$('devPicked').textContent='未选择文件';return;}
+    if(!devFiles.length){$('devPicked').textContent='';updateDevSendBtn();return;}
     var total=0,names=[];
     devFiles.forEach(function(f){total+=f.size;if(names.length<3)names.push(f.name);});
     $('devPicked').textContent='已选 '+devFiles.length+' 个（'+(total/1024).toFixed(0)+'KB）：'+names.join('、')+(devFiles.length>3?'…':'');
+    if(devTarget)devSendFiles();      // 选完文件即自动发送，不用再点按钮
+    else toast('请先点设备图标');
   };
-  $('btnDevSend').onclick=function(){
+  function devSendFiles(){
     if(!server){toast('请先连接');return;}
     if(!devTarget){toast('请先选择目标设备');return;}
-    if(!devFiles.length){toast('请先选择文件（可多选）');return;}
+    if(!devFiles.length){toast('请先选择文件');return;}
+    if(devSendBusy)return;
     if(!isLanAddr(base())){
       var big=null;
       for(var i=0;i<devFiles.length;i++)if(devFiles[i].size>DEV_RELAY_MAX){big=devFiles[i].name;break;}
@@ -1449,22 +1485,26 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         return;
       }
     }
-    var hint=$('devSendHint'),btn=this,done=0,fail=[],list=devFiles.slice(0);
-    btn.disabled=true;
-    hint.textContent='正在发送 0/'+list.length+'…';
+    var hint=$('devSendHint'),done=0,fail=[],list=devFiles.slice(0);
+    var target=devTarget,tname=devTargetName();
+    devSendBusy=true;
+    var tiles=document.querySelectorAll('.dev-tile');
+    for(var t=0;t<tiles.length;t++)if(tiles[t].getAttribute('data-dev')===target)tiles[t].classList.add('sending');
+    hint.textContent='正在发送 0/'+list.length+' 给「'+tname+'」…';
     function next(i){
       if(i>=list.length){
-        btn.disabled=false;
-        hint.textContent='已发送 '+done+'/'+list.length+' 个文件给「'+devTargetName()+'」'+(fail.length?'（失败：'+fail[0]+'）':'');
+        devSendBusy=false;
+        for(var t2=0;t2<tiles.length;t2++)tiles[t2].classList.remove('sending');
+        hint.textContent='已发送 '+done+'/'+list.length+' 个文件给「'+tname+'」'+(fail.length?'（失败：'+fail[0]+'）':'');
         toast(done?'发送完成':'发送失败');
         devFiles=[];
         try{$('devFiles').value='';}catch(e){}
-        $('devPicked').textContent='未选择文件';
+        $('devPicked').textContent='';
         devHello();
         return;
       }
       var f=list[i];
-      var q='/api/device/send?to='+encodeURIComponent(devTarget)+
+      var q='/api/device/send?to='+encodeURIComponent(target)+
         '&name='+encodeURIComponent(f.name)+
         '&from='+encodeURIComponent(devId)+'&fromName='+encodeURIComponent(devName);
       apiBin(q,f).then(function(j){
@@ -1474,7 +1514,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         .then(function(){hint.textContent='正在发送 '+(i+1)+'/'+list.length+'…';next(i+1);});
     }
     next(0);
-  };
+  }
   $('btnRefreshInbox').onclick=devPollInbox;
 
   // ---- tab ----
@@ -1533,6 +1573,36 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       if(tb==='dialog')loadConvList();
     };
   });
+
+  // ---- 一起帮版：所有卡片右上角收起按钮 ----
+  function initCardFolds(){
+    var cards=document.querySelectorAll('.card');
+    for(var i=0;i<cards.length;i++)(function(card,idx){
+      var h2=null;
+      for(var k=0;k<card.children.length;k++){
+        if(card.children[k].tagName==='H2'){h2=card.children[k];break;}
+      }
+      if(!h2)return;
+      var btn=document.createElement('button');
+      btn.type='button';btn.className='card-fold';
+      btn.setAttribute('aria-label','收起卡片');
+      btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+      card.insertBefore(btn,h2.nextSibling);
+      var isConn=(card.id==='connCard');
+      var key='db_card_fold_'+(card.id||idx);
+      function folded(){return isConn?card.classList.contains('collapsed'):card.classList.contains('folded');}
+      if(!isConn){try{if(localStorage.getItem(key)==='1')card.classList.add('folded');}catch(e){}}
+      btn.onclick=function(e){
+        e.stopPropagation();
+        var on=!folded();
+        if(isConn)collapseConn(on);
+        else card.classList.toggle('folded',on);
+        btn.setAttribute('aria-label',on?'展开卡片':'收起卡片');
+        try{localStorage.setItem(key,on?'1':'0');}catch(e2){}
+      };
+    })(cards[i],i);
+  }
+  initCardFolds();
 
   if(server)testConn();
   devStart();          // 一起帮版：注册设备 + 心跳 + 收件箱轮询
