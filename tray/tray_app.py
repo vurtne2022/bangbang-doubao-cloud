@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-帮帮豆包（云主机版）· 电脑端（系统托盘小程序）
+帮帮豆包（一起帮版）· 电脑端（系统托盘小程序）
 ------------------------------------------------
 - 带系统托盘图标，关闭窗口=缩到托盘（不退出），双击图标/菜单恢复
 - 显示配对二维码（手机 APP 一扫即连）
@@ -35,6 +35,102 @@ def _enable_dpi_awareness():
 _enable_dpi_awareness()
 
 
+def _set_hd_window_icons(root, path):
+    """把高分辨率图标直接交给窗口，别再让系统把小图拉大。
+
+    tk 的 iconbitmap 只给窗口一枚 16px 的 HICON，任务栏按 24 CSS px（200% 屏 = 48 物理像素）
+    去取，只能把 16px 拉伸 3 倍 —— 这就是任务栏图标糊的真正原因，跟原图是否照片无关。
+    这里按当前 DPI 直接从 ico 里取「任务栏档」和「Alt+Tab 档」，WM_SETICON 换上。
+    """
+    try:
+        u = ctypes.windll.user32
+        u.GetAncestor.argtypes = [w.HWND, ctypes.c_uint]
+        u.GetAncestor.restype = w.HWND
+        u.LoadImageW.argtypes = [w.HINSTANCE, w.LPCWSTR, ctypes.c_uint,
+                                 ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.LoadImageW.restype = w.HANDLE
+        u.SendMessageW.argtypes = [w.HWND, ctypes.c_uint, w.WPARAM, w.LPARAM]
+        u.SendMessageW.restype = w.LPARAM
+        try:
+            dpi = u.GetDpiForSystem()
+        except Exception:
+            hdc = u.GetDC(None)
+            dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)   # LOGPIXELSX
+            u.ReleaseDC(None, hdc)
+        sc = (dpi or 96) / 96.0
+        small = max(16, int(round(24 * sc)))    # 任务栏按钮
+        big = max(small, int(round(32 * sc)))   # Alt+Tab / 窗口缩略图
+        root.update_idletasks()
+        hwnd = u.GetAncestor(root.winfo_id(), 2) or root.winfo_id()   # GA_ROOT
+        for flag, px in ((0, small), (1, big)):     # ICON_SMALL / ICON_BIG
+            h = u.LoadImageW(None, path, 1, px, px, 0x00000010)   # IMAGE_ICON|LR_LOADFROMFILE
+            if h:
+                u.SendMessageW(hwnd, 0x0080, flag, h)             # WM_SETICON
+    except Exception:
+        pass
+
+
+def _round_window(root, radius=None):
+    """把窗口裁成圆角。
+
+    Win11 有原生圆角（DWM，带抗锯齿与阴影）；Win10 只能 SetWindowRgn 裁区域，
+    边缘略硬，但视觉上是圆角窗口。半径按 DPI 折算成物理像素。
+    """
+    try:
+        u = ctypes.windll.user32
+        u.GetAncestor.argtypes = [w.HWND, ctypes.c_uint]
+        u.GetAncestor.restype = w.HWND
+        hwnd = u.GetAncestor(root.winfo_id(), 2) or root.winfo_id()   # GA_ROOT
+        try:
+            pref = ctypes.c_int(2)      # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                w.HWND(hwnd), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        except Exception:
+            pass
+        try:
+            dark = ctypes.c_int(1)      # DWMWA_USE_IMMERSIVE_DARK_MODE
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                w.HWND(hwnd), 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        except Exception:
+            pass
+        if radius is None:
+            try:
+                dpi = u.GetDpiForSystem()
+            except Exception:
+                dpi = 96
+            radius = max(6, int(round(11 * (dpi or 96) / 96.0)))   # 物理像素
+        rect = w.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(rect))
+        rw, rh = rect.right - rect.left, rect.bottom - rect.top
+        if rw <= 0 or rh <= 0:
+            return
+        gdi = ctypes.windll.gdi32
+        gdi.CreateRoundRectRgn.restype = w.HANDLE
+        gdi.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
+        rgn = gdi.CreateRoundRectRgn(0, 0, rw + 1, rh + 1, radius * 2, radius * 2)
+        if rgn:
+            u.SetWindowRgn(hwnd, rgn, True)
+    except Exception:
+        pass
+
+
+def _apply_frameless_style(root):
+    """无边框窗口默认不进任务栏，补一个 WS_EX_APPWINDOW 让它照常出现。"""
+    try:
+        u = ctypes.windll.user32
+        u.GetAncestor.argtypes = [w.HWND, ctypes.c_uint]
+        u.GetAncestor.restype = w.HWND
+        hwnd = u.GetAncestor(root.winfo_id(), 2) or root.winfo_id()
+        GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW = -20, 0x00040000, 0x00000080
+        ex = u.GetWindowLongW(w.HWND(hwnd), GWL_EXSTYLE)
+        u.SetWindowLongW(w.HWND(hwnd), GWL_EXSTYLE,
+                         (ex | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW)
+        u.SetWindowPos(w.HWND(hwnd), None, 0, 0, 0, 0,
+                       0x0020 | 0x0002 | 0x0001 | 0x0004)
+    except Exception:
+        pass
+
+
 # ============================================================
 # Aurora Glass 视觉引擎（与手机端「弥散冰玻」同风格）
 # 所有圆角/文字统一 3x 超采样后 LANCZOS 缩回，消除锯齿与发虚。
@@ -43,6 +139,16 @@ _FONT_PATH = r'C:\Windows\Fonts\msyh.ttc'
 _FONT_BOLD = r'C:\Windows\Fonts\msyhbd.ttc'
 _UI_SCALE = 1.0          # 全局缩放因子，由 _draw_canvas 按 Canvas 实际尺寸设置
 _DESIGN_W = 470          # 设计基准宽度
+
+# 自绘窗口边框。
+# Win10（19045）上 SetWindowRgn 会把窗口退化成「经典粗灰边框 + 无阴影」，
+# 圆角边缘还是无抗锯齿的硬台阶，看起来像一刀切。所以改成无边框窗口：
+#   窗口背景 = 色键（-transparentcolor）→ 圆角外自动透出桌面
+#   标题栏、拖动、缩放、收起按钮全部自己画
+FRAMELESS = True
+KEY_HEX = '#0e0f11'
+KEY_RGB = (14, 15, 17)
+CORNER_PX = 24           # 设计像素半径（按 _px 折算成物理像素）
 _DESIGN_H = 548          # 设计基准高度（二维码收起；去掉「③ 装 APK」那行后整体上移 22）
 _AA = 3                  # 超采样倍数
 
@@ -72,8 +178,39 @@ def _rrect(d, box, radius, s=1, **kw):
     d.rounded_rectangle([v * s for v in box], radius=radius * s, **kw)
 
 
-def aurora_background(w, h):
-    """纵向深蓝→浅灰白渐变 + 三团弥散光斑。"""
+def _corner_mask(w, h, r):
+    """四角圆角掩膜（0/255 硬边）。
+
+    只对四个 r×r 的角做 4x 超采样再阈值化，直边直接给 255。
+    整窗 4x 超采样在 699×1139 上光掩膜就要近百毫秒，拖边缩放会明显掉帧。
+    硬阈值是必须的：-transparentcolor 逐像素精确比色，任何半透明边缘
+    都会被混进很深的色键色，看起来就是一圈黑锯齿。
+    """
+    w, h = max(1, int(w)), max(1, int(h))
+    r = max(2, int(r))
+    # 块只要盖住圆弧那 r×r，但矩形本身得画得比块大：
+    # 半径 r 画在只有 r+2 见方的块上，形状会退化成一个圆（四角都被削掉），
+    # 贴到窗口角上就是一个圆形白洞。矩形超出块的部分被画布裁掉，只留下左上角圆弧。
+    t, s = min(r + 2, w, h), 4
+    tile = Image.new('L', (t * s, t * s), 0)
+    ImageDraw.Draw(tile).rounded_rectangle(
+        [0, 0, (t + 2 * r) * s, (t + 2 * r) * s], radius=r * s, fill=255)
+    tile = tile.resize((t, t), Image.Resampling.LANCZOS)
+    tile = tile.point(lambda v: 255 if v >= 132 else 0)
+    m = Image.new('L', (w, h), 255)
+    m.paste(tile, (0, 0))
+    m.paste(tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (w - t, 0))
+    m.paste(tile.transpose(Image.Transpose.FLIP_TOP_BOTTOM), (0, h - t))
+    m.paste(tile.transpose(Image.Transpose.ROTATE_180), (w - t, h - t))
+    return m
+
+
+def aurora_background(w, h, corner_r=0):
+    """纵向深蓝→浅灰白渐变 + 三团弥散光斑。
+
+    corner_r > 0 时把四角裁成圆角并填成色键色：窗口是 -transparentcolor 的，
+    这些像素会直接透出桌面，等效「抗锯齿圆角」。
+    """
     stops = [(0.00, (8, 13, 28)), (0.16, (18, 32, 66)), (0.32, (49, 88, 186)),
              (0.46, (143, 176, 240)), (0.60, (226, 235, 248)), (1.00, (242, 246, 252))]
     grad = Image.new('RGB', (1, 256))
@@ -103,6 +240,10 @@ def aurora_background(w, h):
         a = int(140 * (1 - y / top.height))
         td.line([(0, y), (w, y)], fill=(6, 10, 22, a))
     base.alpha_composite(top, (0, 0))
+    if corner_r and corner_r > 1:
+        out = Image.new('RGB', (w, h), KEY_RGB)
+        out.paste(base.convert('RGB'), (0, 0), _corner_mask(w, h, corner_r))
+        return ImageTk.PhotoImage(out)
     return ImageTk.PhotoImage(base.convert('RGB'))
 
 
@@ -113,14 +254,17 @@ def _hex_rgb(s):
 
 def header_overlay(w, title, sub):
     def paint(d, s):
-        d.text((_px(68) * s, _px(12) * s), title, font=_font(21, True, s), fill=(246, 248, 255, 255))
-        d.text((_px(68) * s, _px(50) * s), sub, font=_font(12, False, s), fill=(219, 230, 255, 255))
-    return _aa(w, _px(90), paint)
+        d.text((_px(80) * s, _px(12) * s), title, font=_font(26, True, s), fill=(246, 248, 255, 255))
+        d.text((_px(80) * s, _px(52) * s), sub, font=_font(13, False, s), fill=(219, 230, 255, 255))
+    return _aa(w, _px(96), paint)
 
 
 def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False,
-              lan_text='', lan_color='#75849f'):
+              lan_text='', lan_color='#75849f', badge=None):
     pad = _px(12)
+    # 默认值在外层算好，paint 里只读；若在闭包内写 badge = badge or ...，
+    # Python 会把它当成 paint 的局部变量，读取时抛 UnboundLocalError。
+    badge = badge or ('局域网版' if is_lan else '云主机版')
     def paint(d, s):
         _rrect(d, [pad, pad + _px(7), pad + w, pad + h + _px(7)], _px(20), s, fill=(16, 36, 86, 46))
         _rrect(d, [pad, pad, pad + w, pad + h], _px(20), s,
@@ -130,7 +274,6 @@ def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=Fal
                     fill=(59, 102, 230, 255))
         d.text(((ox + _px(12)) * s, oy * s), '连接手机',
                font=_font(16, True, s), fill=(19, 33, 61, 255))
-        badge = '局域网版' if is_lan else '云主机版'
         bf = _font(12, False, s)
         bb = d.textbbox((0, 0), badge, font=bf)
         d.text(((pad + w - _px(16)) * s - (bb[2] - bb[0]), (oy + _px(3)) * s),
@@ -185,17 +328,125 @@ _PILL_STYLES = {
 }
 
 
+_PILL_CACHE = {}
+
+
 def pill_image(w, h, text, style='glass', hover=False):
+    """胶囊按钮：圆角 0.30h（不再是整条胶囊）+ 纵向微渐变 + 顶部高光 + 柔化投影。
+
+    字号跟随按钮高度联动（以前固定 15px，按钮一放大就显得「扁、字小」）。
+    h 传进来时已经过 _px()，而 _font() 内部还会再乘一次 _UI_SCALE，所以先除回去。
+    结果按 (w,h,文字,样式,悬停) 缓存：每次重绘要画 10 张，重算一次约 1 秒，缩放会卡。
+    """
+    key = (w, h, text, style, hover)
+    hit = _PILL_CACHE.get(key)
+    if hit is not None:
+        return hit
     base, fg, hover_fill = _PILL_STYLES.get(style, _PILL_STYLES['glass'])
     fill = hover_fill if hover else base
+    r = int(round(h * 0.30))
+    fpx = max(11, int(round(h / max(0.01, _UI_SCALE) * 0.29)))
+    s = 2                       # 按钮单独用 2x 超采样：视觉与 3x 几乎无差，耗时减半
+    W, HH = max(1, w * s), max(1, (h + _px(10)) * s)
+    img = Image.new('RGBA', (W, HH), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    # 投影：三层递进代替高斯模糊（视觉接近，速度快一个数量级）
+    for i, (off, alpha) in enumerate(((3, 24), (2, 19), (1, 14))):
+        d.rounded_rectangle([off * s, (_px(4) + off) * s, (w - off) * s, (h + _px(4) + off) * s],
+                            radius=r * s, fill=(14, 32, 78, alpha))
+    # 本体纵向渐变 + 顶部高光一次性算进 1px 竖条（省掉整幅 composite，快很多）
+    dark = sum(fill) / 3.0 < 210
+    top = (247, 251, 255) if not dark else tuple(min(255, c + 30) for c in fill)
+    bot = (221, 232, 250) if not dark else tuple(max(0, c - 18) for c in fill)
+    gh = max(1, int(h * s * 0.48))
+    strip = Image.new('RGBA', (1, h * s))
+    sp = strip.load()
+    for y in range(h * s):
+        t = y / float(max(1, h * s - 1))
+        c = [top[i] + (bot[i] - top[i]) * t for i in range(3)]
+        if y < gh:
+            a = (60 * (1 - y / float(gh))) / 255.0
+            c = [c[i] * (1 - a) + 255 * a for i in range(3)]
+        sp[0, y] = (int(c[0]), int(c[1]), int(c[2]), 255)
+    body = strip.resize((W, h * s), Image.Resampling.BILINEAR)
+    mask = Image.new('L', (W, h * s), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, h * s - 1], radius=r * s, fill=255)
+    img.paste(body, (0, 0), mask)
+    # 描边
+    d.rounded_rectangle([0, 0, (w - 1) * s, (h - 1) * s], radius=r * s,
+                        outline=(255, 255, 255, 228), width=max(1, s))
+    f = _font(fpx, True, s)
+    box = d.textbbox((0, 0), text, font=f)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    d.text(((w * s - tw) / 2 - box[0], (h * s - th) / 2 - box[1]), text, font=f, fill=fg + (255,))
+    # s 是整数倍，BOX（面积平均）比 LANCZOS 快 2.5 倍且不会振铃
+    ph = ImageTk.PhotoImage(img.resize((w, h + _px(10)), Image.Resampling.BOX))
+    if len(_PILL_CACHE) > 60:      # 尺寸变来变去时别无限堆
+        _PILL_CACHE.clear()
+    _PILL_CACHE[key] = ph
+    return ph
+
+
+def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
+    """一起帮版：设备图标卡，尺寸随在线设备数量自适应（内部按 w/h 比例绘制）。"""
+    k = h / float(max(1, _px(68)))          # 相对基准高度的倍数，与 UI 缩放无关
     def paint(d, s):
-        _rrect(d, [0, _px(4), w - 1, h + _px(4)], h // 2, s, fill=(16, 36, 86, 34))
-        _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
-               fill=fill + (255,), outline=(255, 255, 255, 210), width=s)
-        f = _font(15, True, s)
-        box = d.textbbox((0, 0), text, font=f)
-        tw, th = box[2] - box[0], box[3] - box[1]
-        d.text(((w * s - tw) / 2, (h * s - th) / 2 - box[1]), text, font=f, fill=fg + (255,))
+        _rrect(d, [0, _px(4) * k, w - 1, h + _px(4) * k], _px(14) * k, s,
+               fill=(16, 36, 86, 34))
+        _rrect(d, [0, 0, w - 1, h - 1], _px(14) * k, s,
+               fill=(255, 255, 255, 232 if hover else 198),
+               outline=(255, 255, 255, 240), width=s)
+        cx = w / 2.0
+        blue = (47, 102, 230, 255)
+        iw = min(w * 0.38, h * 0.42)        # 图标随卡片等比，内留白比旧版收紧
+        top = h * 0.13
+        lw = max(1, int(round(2 * k * s)))
+        if is_pc:
+            bw, bh = iw, iw * 0.72
+            d.rounded_rectangle([(cx - bw / 2) * s, top * s,
+                                 (cx + bw / 2) * s, (top + bh) * s],
+                                radius=_px(3) * k * s, outline=blue, width=lw)
+            d.rectangle([(cx - bw * 0.18) * s, (top + bh) * s,
+                         (cx + bw * 0.18) * s, (top + bh + iw * 0.10) * s], fill=blue)
+            d.line([(cx - bw * 0.34) * s, (top + bh + iw * 0.13) * s,
+                    (cx + bw * 0.34) * s, (top + bh + iw * 0.13) * s],
+                   fill=blue, width=lw)
+        else:
+            pw, ph = iw * 0.62, iw * 1.08
+            d.rounded_rectangle([(cx - pw / 2) * s, top * s,
+                                 (cx + pw / 2) * s, (top + ph) * s],
+                                radius=_px(4) * k * s, outline=blue, width=lw)
+            d.line([(cx - pw * 0.22) * s, (top + ph * 0.14) * s,
+                    (cx + pw * 0.22) * s, (top + ph * 0.14) * s],
+                   fill=blue, width=max(1, s))
+            d.ellipse([(cx - pw * 0.10) * s, (top + ph * 0.84) * s,
+                       (cx + pw * 0.10) * s, (top + ph * 0.94) * s], fill=blue)
+        dot = (47, 176, 106, 255) if online else (150, 158, 175, 255)
+        dr = max(2.5, iw * 0.075)
+        d.ellipse([(w - iw * 0.28) * s, (h * 0.10) * s,
+                   (w - iw * 0.28 + dr * 2) * s, (h * 0.10 + dr * 2) * s], fill=dot)
+        f = _font(max(9, min(20, int(11 * k))), True, s)
+        label = name if len(name) <= 7 else name[:6] + '…'
+        bb = d.textbbox((0, 0), label, font=f)
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], (h * 0.77) * s),
+               label, font=f, fill=(19, 33, 61, 255))
+    return _aa(w, h + _px(8) * k, paint)
+
+
+def collapsed_bar_image(w, h, count):
+    """一起帮版：卡片收起后的标题条，右侧显示在线设备数。"""
+    def paint(d, s):
+        _rrect(d, [0, _px(4), w - 1, h + _px(4)], _px(16), s, fill=(16, 36, 86, 40))
+        _rrect(d, [0, 0, w - 1, h - 1], _px(16), s,
+               fill=(255, 255, 255, 210), outline=(255, 255, 255, 240), width=s)
+        d.rectangle([_px(14) * s, _px(10) * s, _px(17) * s, _px(24) * s], fill=(59, 102, 230, 255))
+        d.text((_px(26) * s, _px(9) * s), '在线设备 · 一起帮版',
+               font=_font(14, True, s), fill=(19, 33, 61, 255))
+        f = _font(12, False, s)
+        txt = '%d 台在线 · 点右上角图标扫码' % count
+        bb = d.textbbox((0, 0), txt, font=f)
+        d.text(((w - _px(14)) * s - (bb[2] - bb[0]), _px(11) * s), txt,
+               font=f, fill=(47, 102, 214, 255))
     return _aa(w, h + _px(8), paint)
 
 
@@ -223,16 +474,166 @@ def brand_mark_image(size=40):
     return ImageTk.PhotoImage(img.resize((box, box), Image.Resampling.LANCZOS))
 
 
-def status_pill_image(w, h, ok, label):
+def _link_color(state):
+    """状态图标配色：亮绿实心=正在使用，绿描边=链路就绪待连，
+    橙/红=异常，灰=检测中或服务已停止。"""
+    return {
+        'active': ((105, 219, 124, 255), 'fill'),
+        'ready':  ((150, 205, 168, 255), 'outline'),
+        'warn':   ((255, 198, 82, 255), 'fill'),
+        'bad':    ((255, 135, 135, 255), 'fill'),
+        'off':    ((178, 188, 208, 255), 'fill'),
+    }.get(state, ((178, 188, 208, 255), 'fill'))
+
+
+def _wifi_icon(d, x, y, size, s, col, mode):
+    """WiFi 信号：三条同心弧（225°~315° 上半扇）+ 底部圆点。"""
+    lw = max(1, int(round((1.6 if mode == 'outline' else 2.2) * s)))
+    cx, cy = x + size / 2.0, y + size * 0.80
+    dot = max(1.5, size * 0.078)
+    for r in (size * 0.30, size * 0.50, size * 0.70):
+        d.arc([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s],
+              225, 315, fill=col, width=lw)
+    if mode == 'outline':
+        d.ellipse([(cx - dot) * s, (cy - dot) * s, (cx + dot) * s, (cy + dot) * s],
+                  outline=col, width=lw)
+    else:
+        d.ellipse([(cx - dot) * s, (cy - dot) * s, (cx + dot) * s, (cy + dot) * s],
+                  fill=col)
+
+
+def _cloud_icon(d, x, y, iw, ih, s, col, mode):
+    """云朵：底部圆角条 + 三个叠圆。outline 模式只描边，表示链路就绪但暂未使用。"""
+    lw = max(1, int(round(1.6 * s)))
+    parts_rect = [x * s, (y + ih * 0.50) * s, (x + iw) * s, (y + ih * 0.88) * s]
+    circles = [
+        [(x + iw * 0.08) * s, (y + ih * 0.26) * s, (x + iw * 0.46) * s, (y + ih * 0.68) * s],
+        [(x + iw * 0.34) * s, (y + ih * 0.06) * s, (x + iw * 0.76) * s, (y + ih * 0.62) * s],
+        [(x + iw * 0.62) * s, (y + ih * 0.28) * s, (x + iw * 0.96) * s, (y + ih * 0.72) * s],
+    ]
+    if mode == 'outline':
+        d.rounded_rectangle(parts_rect, radius=ih * 0.18 * s, outline=col, width=lw)
+        for box in circles:
+            d.ellipse(box, outline=col, width=lw)
+    else:
+        d.rounded_rectangle(parts_rect, radius=ih * 0.18 * s, fill=col)
+        for box in circles:
+            d.ellipse(box, fill=col)
+
+
+def chrome_btn_image(size, hover=False):
+    """无边框窗口右上角的「收起」按钮：玻璃圆钮 + 白色 ✕。"""
+    def paint(d, s):
+        n = size * s
+        a = 46 if hover else 26
+        d.ellipse([0, 0, n - 1, n - 1], fill=(255, 255, 255, a))
+        d.ellipse([0, 0, n - 1, n - 1], outline=(255, 255, 255, 96 if hover else 62),
+                  width=max(1, s))
+        pad = n * 0.32
+        lw = max(1, int(round(s * 1.4)))
+        d.line([pad, pad, n - pad, n - pad], fill=(238, 244, 255, 235), width=lw)
+        d.line([n - pad, pad, pad, n - pad], fill=(238, 244, 255, 235), width=lw)
+    return _aa(size, size, paint)
+
+
+def status_pill_image(w, h, wifi_state, cloud_state, label, expanded=False):
+    """右上角状态按钮：左边 WiFi 信号 = 局域网直连，右边云朵 = 云主机链路。
+
+    它同时是二维码浮层的唯一开关（点它才弹出）。状态刷新只替换这一张图，
+    主界面 items 一个都不动，连接变化不会再「弹出」任何东西。
+    """
+    wc, wm = _link_color(wifi_state)
+    cc, cm = _link_color(cloud_state)
     def paint(d, s):
         _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
-               fill=(255, 255, 255, 46), outline=(255, 255, 255, 120), width=s)
-        col = (105, 219, 124) if ok else ((255, 135, 135) if ok is False else (255, 212, 59))
-        d.ellipse([_px(10) * s, (h // 2 - _px(4)) * s, _px(18) * s, (h // 2 + _px(4)) * s],
-                  fill=col + (255,))
-        d.text((_px(26) * s, (h // 2 - _px(8)) * s), label,
-               font=_font(12, False, s), fill=(246, 249, 255, 255))
+               fill=(255, 255, 255, 62), outline=(255, 255, 255, 200), width=s)
+        iy = h * 0.24
+        _wifi_icon(d, _px(9), iy, _px(17), s, wc, wm)
+        _cloud_icon(d, _px(31), iy + _px(1), _px(20), _px(16), s, cc, cm)
+        f = _font(11, False, s)
+        d.text((_px(56) * s, (h / 2 - _px(7)) * s), label,
+               font=f, fill=(246, 249, 255, 255))
+        ax, ay = (w - _px(15)) * s, (h / 2) * s
+        r = _px(4) * s
+        if expanded:
+            pts = [(ax - r, ay + r * 0.5), (ax + r, ay + r * 0.5), (ax, ay - r * 0.5)]
+        else:
+            pts = [(ax - r, ay - r * 0.5), (ax + r, ay - r * 0.5), (ax, ay + r * 0.5)]
+        d.polygon(pts, fill=(246, 249, 255, 255))
     return _aa(w, h, paint)
+
+
+def hint_bar_image(w, h, text):
+    """设备区小提示：PIL 绘制，字号跟界面同比例，杜绝 Tk 字体叠影。"""
+    def paint(d, s):
+        f = _font(11, False, s)
+        bb = d.textbbox((0, 0), text, font=f)
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0],
+                (h * s - (bb[3] - bb[1])) / 2 - bb[1]),
+               text, font=f, fill=(52, 70, 108, 255))
+    return _aa(w, h, paint)
+
+
+def overlay_mask(w, h, alpha=95, corner_r=0):
+    """浮层遮罩：只压暗，不重排、不替换主界面任何 items。
+
+    corner_r > 0 时四角保持色键色，否则遮罩会把无边框窗口的透明圆角填成方块。
+    """
+    img = Image.new('RGBA', (max(1, w), max(1, h)), (8, 14, 32, alpha))
+    if corner_r and corner_r > 1:
+        # 同 aurora_background：掩膜走四角小块的硬阈值版本，
+        # 否则圆角外侧残留半透明像素和色键混色，浮层弹出时四角会再冒黑边。
+        img = Image.composite(img, Image.new('RGBA', (w, h), KEY_RGB + (255,)),
+                              _corner_mask(w, h, corner_r))
+    return ImageTk.PhotoImage(img)
+
+
+def qr_overlay_card(w, h, qr_src, title, lines, foot):
+    """二维码浮层卡片：标题 + 二维码 + 说明 + 关闭圆钮，全部 PIL 绘制。"""
+    s = _AA
+    img = Image.new('RGBA', (max(1, w * s), max(1, h * s)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pad = _px(9)
+    _rrect(d, [pad, pad + _px(7), w - pad, h - pad + _px(7)], _px(24), s,
+           fill=(8, 16, 38, 70))
+    _rrect(d, [pad, pad, w - pad, h - pad], _px(24), s,
+           fill=(255, 255, 255, 250), outline=(255, 255, 255, 255), width=s)
+    # 右上角关闭圆钮
+    cx, cy, r = w - pad - _px(21), pad + _px(21), _px(11)
+    d.ellipse([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s],
+              fill=(231, 238, 251, 255))
+    q = _px(5)
+    d.line([(cx - q) * s, (cy - q) * s, (cx + q) * s, (cy + q) * s],
+           fill=(86, 102, 136, 255), width=max(1, 2 * s))
+    d.line([(cx + q) * s, (cy - q) * s, (cx - q) * s, (cy + q) * s],
+           fill=(86, 102, 136, 255), width=max(1, 2 * s))
+    # 标题
+    ft = _font(17, True, s)
+    bb = d.textbbox((0, 0), title, font=ft)
+    d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], _px(24) * s), title,
+           font=ft, fill=(24, 40, 76, 255))
+    # 二维码（白底留边）
+    qs, qy = _px(196), _px(64)
+    qimg = qr_src.resize((max(1, qs * s), max(1, qs * s)),
+                         Image.Resampling.LANCZOS).convert('RGBA')
+    qbox = Image.new('RGBA', (qs * s + _px(12) * s, qs * s + _px(12) * s),
+                     (255, 255, 255, 255))
+    qbox.alpha_composite(qimg, (_px(6) * s, _px(6) * s))
+    img.alpha_composite(qbox, (int((w * s - qbox.width) / 2), int(qy * s)))
+    # 说明文字
+    f1, f2 = _font(12, False, s), _font(10, False, s)
+    ty = qy + qs + _px(22)
+    for i, txt in enumerate(lines):
+        fnt = f1 if i == 0 else f2
+        col = (40, 58, 96, 255) if i == 0 else (110, 124, 150, 255)
+        b = d.textbbox((0, 0), txt, font=fnt)
+        d.text(((w * s - (b[2] - b[0])) / 2 - b[0], (ty + i * _px(22)) * s),
+               txt, font=fnt, fill=col)
+    b = d.textbbox((0, 0), foot, font=f2)
+    d.text(((w * s - (b[2] - b[0])) / 2 - b[0], (h - pad - _px(24)) * s),
+           foot, font=f2, fill=(120, 134, 160, 255))
+    return ImageTk.PhotoImage(
+        img.resize((max(1, w), max(1, h)), Image.Resampling.LANCZOS))
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -413,6 +814,72 @@ def get_auto_dir():
     # 电脑端拖入窗口的文件落这里，手机 APP 自动轮询下载
     return os.path.join(get_transfer_dir(), 'auto')
 
+
+# ---------- 一起帮版：在线设备 / 定向投递 ----------
+DEV_REFRESH_MS = 5000
+
+
+def local_api(path, method='GET', body=None, timeout=8):
+    """直连本机 8787。用 http.client 而非 urllib：后者会读 http_proxy 把本机请求丢给代理。"""
+    import http.client
+    import urllib.parse
+    sep = '&' if '?' in path else '?'
+    full = path + sep + 'token=' + urllib.parse.quote(TOKEN or '', safe='')
+    headers = {'X-Token': TOKEN or ''}
+    if body is not None:
+        headers['Content-Type'] = 'application/octet-stream'
+    c = http.client.HTTPConnection('127.0.0.1', LAN_PORT, timeout=timeout)
+    try:
+        c.request(method, full, body=body, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        return r.status, data
+    finally:
+        c.close()
+
+
+def device_list_fetch():
+    """拉在线设备列表；服务没起来时返回空列表，不抛异常。"""
+    try:
+        st, data = local_api('/api/device/list')
+        if st == 200:
+            return (json.loads(data.decode('utf-8')) or {}).get('devices') or []
+    except Exception:
+        pass
+    return []
+
+
+def device_send_file(local_path, target_id, display_name=None):
+    """把本机一个文件定向发给目标设备。返回 (ok, error)。"""
+    import http.client
+    import urllib.parse
+    import os
+    name = os.path.basename(display_name or local_path)
+    q = urllib.parse.urlencode({
+        'to': target_id, 'name': name,
+        'from': 'pc', 'fromName': '这台电脑',
+    })
+    full = '/api/device/send?' + q + '&token=' + urllib.parse.quote(TOKEN or '', safe='')
+    try:
+        with open(local_path, 'rb') as f:
+            buf = f.read()
+        c = http.client.HTTPConnection('127.0.0.1', LAN_PORT, timeout=90)
+        c.request('POST', full, body=buf,
+                  headers={'X-Token': TOKEN or '',
+                           'Content-Type': 'application/octet-stream'})
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        if r.status != 200:
+            return False, 'HTTP %d %s' % (r.status, data[:120].decode('utf-8', 'replace'))
+        j = json.loads(data.decode('utf-8'))
+        if not j.get('sent'):
+            return False, j.get('hint') or '目标设备不在线'
+        return True, None
+    except Exception as e:
+        return False, str(e)
+
+
 # ---------- Win32 托盘 ----------
 user32 = ctypes.windll.user32
 shell32 = ctypes.windll.shell32
@@ -430,6 +897,15 @@ shell32.DragFinish.argtypes = [w.HANDLE]
 shell32.DragFinish.restype = None
 shell32.DragAcceptFiles.argtypes = [w.HWND, w.BOOL]
 shell32.DragAcceptFiles.restype = None
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
+
+
+# 一起帮版：取拖放瞬间的落点（窗口客户区坐标），用于判断投给哪个设备图标
+shell32.DragQueryPoint.argtypes = [w.HANDLE, ctypes.POINTER(POINT)]
+shell32.DragQueryPoint.restype = w.BOOL
 
 
 class NOTIFYICONDATA(ctypes.Structure):
@@ -475,7 +951,7 @@ class TrayIcon:
         except Exception:
             self.nid.hIcon = user32.LoadImageW(
                 0, ICON, 1, 0, 0, 0x00000010)  # IMAGE_ICON | LR_LOADFROMFILE
-        self.nid.szTip = '帮帮豆包（云主机版）· 电脑端'
+        self.nid.szTip = '帮帮豆包（一起帮版）· 电脑端'
         self._hooked = False
 
     def add(self):
@@ -522,10 +998,17 @@ class TrayIcon:
         self._hooked = True
 
     def _handle_drop(self, hdrop):
-        """解析拖入的文件路径，交给回调（在子线程里做，避免卡 UI）。"""
+        """解析拖入的文件路径与落点，交给回调（在子线程里做，避免卡 UI）。
+
+        drop_pt 是窗口客户区坐标；回调若不命中任何设备图标就退回原来的广播行为。
+        """
+        paths = []
+        drop_pt = None
         try:
+            pt = POINT()
+            if shell32.DragQueryPoint(hdrop, ctypes.byref(pt)):
+                drop_pt = (pt.x, pt.y)
             n = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
-            paths = []
             for i in range(n):
                 buf = ctypes.create_unicode_buffer(1024)
                 shell32.DragQueryFileW(hdrop, i, buf, 1024)
@@ -534,7 +1017,12 @@ class TrayIcon:
         finally:
             shell32.DragFinish(hdrop)
         if paths and self.on_files:
-            threading.Thread(target=self.on_files, args=(paths,), daemon=True).start()
+            try:
+                threading.Thread(target=self.on_files, args=(paths, drop_pt),
+                                 daemon=True).start()
+            except TypeError:
+                # 兼容旧签名 on_files(paths)
+                threading.Thread(target=self.on_files, args=(paths,), daemon=True).start()
 
     def enable_drop(self):
         """让窗口接受文件拖放。"""
@@ -748,7 +1236,7 @@ class App:
         self.tray_only = '--tray-only' in sys.argv
         if self.tray_only:
             self.root.withdraw()
-        self.root.title('帮帮豆包（云主机版）')
+        self.root.title('帮帮豆包（一起帮版）')
         _sz = get_saved_size()
         if _sz:
             self.root.geometry('%dx%d+120+60' % (_sz[0], _sz[1]))
@@ -757,11 +1245,31 @@ class App:
         self.root.resizable(True, True)    # 双向自由拉伸，内容等比居中自适应
         self.root.minsize(WIN_MIN_W, WIN_MIN_H)   # 允许自由缩放
         self.root.iconbitmap(ICON)
+        _set_hd_window_icons(self.root, ICON)   # 任务栏用原始像素，不让系统把 16px 拉大
+        if FRAMELESS:
+            # 无边框 + 色键透明：圆角由画布自己画，不再用 SetWindowRgn
+            self.root.configure(bg=KEY_HEX)
+            try:
+                self.root.wm_attributes('-transparentcolor', KEY_HEX)
+            except Exception:
+                pass
+            self.root.overrideredirect(True)
+        else:
+            self.root.after(260, lambda: _round_window(self.root))
         self.hidden = self.tray_only
         self.qr_photo = None
         self._st = {'local': None, 'pub': None}
         self._service_paused = False     # 用户按了「一键停止」后置 True，守护循环暂停自愈
         self.addr_visible = False        # 手动连接地址默认收起，点提示行才展开
+        # 一起帮版：主界面恒为「在线设备页」，二维码是叠在它上层的浮层。
+        # 浮层只有点右上角状态按钮才出现，连接状态/设备变化都不会把它弹出来。
+        self.qr_overlay = False
+        self._dev_dirty = False
+        self._frame = None
+        self._overlay_imgs = []
+        self._devices = []
+        self._dev_sig = None
+        self._device_hits = []
         self._cfg_issues = config_issues()
         self._probing = False
         self._build_ui()
@@ -770,6 +1278,8 @@ class App:
         self.root.after(120, self._bind_zoom)
         self.root.after(700, self._watch_size)   # 尺寸看门狗，防止漏发 Configure 导致半屏
         self.root.update_idletasks()
+        if FRAMELESS:
+            _apply_frameless_style(self.root)   # 无边框窗口也要有任务栏按钮
         # 托盘
         hwnd = int(self.root.frame(), 16)
         self.tray = TrayIcon(hwnd, self.restore, self.show_tray_menu, on_files=self.on_files_dropped)
@@ -786,6 +1296,7 @@ class App:
         self._refresh_status()
         self.root.after(1500, self._ui_tick)
         self.root.after(8000, self._loop_status)
+        self.root.after(1200, self._device_tick)   # 一起帮版：在线设备列表
 
     def _ui_tick(self):
         """主线程定时器：后台服务起好后补一次状态刷新（tkinter 只能在主线程操作）。"""
@@ -895,6 +1406,87 @@ class App:
         self.root.update_idletasks()
         self._draw_canvas()
         self.root.after_idle(self._draw_canvas)
+        if FRAMELESS:
+            self._bind_chrome()
+
+    # ---------- 无边框窗口：拖动 / 缩放 / 光标 ----------
+    def _resize_zone(self, x, y):
+        c = self.canvas
+        cw, ch = c.winfo_width(), c.winfo_height()
+        m = max(5, int(round(7 * _UI_SCALE)))
+        z = ''
+        if y <= m:
+            z += 'n'
+        elif y >= ch - m:
+            z += 's'
+        if x <= m:
+            z += 'w'
+        elif x >= cw - m:
+            z += 'e'
+        return z
+
+    _ZONE_CURSOR = {'n': 'sb_v_double_arrow', 's': 'sb_v_double_arrow',
+                    'e': 'sb_h_double_arrow', 'w': 'sb_h_double_arrow',
+                    'ne': 'size_ne_sw', 'sw': 'size_ne_sw',
+                    'nw': 'size_nw_se', 'se': 'size_nw_se'}
+
+    def _bind_chrome(self):
+        c = self.canvas
+        self._wdrag = None
+
+        def zone_at(e):
+            return self._resize_zone(e.x, e.y)
+
+        def on_press(e):
+            z = zone_at(e)
+            if z:
+                self._wdrag = ('size', z, e.x_root, e.y_root,
+                               self.root.winfo_x(), self.root.winfo_y(),
+                               self.root.winfo_width(), self.root.winfo_height())
+                return
+            # 标题区（Logo/标题所在的一条）可拖动窗口；状态按钮/收起钮所在右侧不拖
+            fr = self._frame
+            if fr:
+                ox, oy, W = fr[0], fr[1], fr[2]
+                if e.y <= oy + _px(86) and e.x <= ox + _px(250):
+                    self._wdrag = ('move', '', e.x_root, e.y_root,
+                                   self.root.winfo_x(), self.root.winfo_y(), 0, 0)
+
+        def on_motion(e):
+            if not self._wdrag:
+                z = zone_at(e)
+                c.config(cursor=self._ZONE_CURSOR.get(z, ''))
+                return
+            kind, zone, sx, sy, x0, y0, w0, h0 = self._wdrag
+            dx, dy = e.x_root - sx, e.y_root - sy
+            if kind == 'move':
+                self.root.geometry('+%d+%d' % (x0 + dx, y0 + dy))
+                return
+            x, y, w, h = x0, y0, w0, h0
+            if 'e' in zone:
+                w = w0 + dx
+            if 's' in zone:
+                h = h0 + dy
+            if 'w' in zone:
+                w = w0 - dx
+            if 'n' in zone:
+                h = h0 - dy
+            w = max(WIN_MIN_W, w)
+            h = max(WIN_MIN_H, h)
+            if 'w' in zone:
+                x = x0 + w0 - w
+            if 'n' in zone:
+                y = y0 + h0 - h
+            self.root.geometry('%dx%d+%d+%d' % (w, h, x, y))
+
+        def on_release(e):
+            self._wdrag = None
+            c.config(cursor='')
+
+        c.bind('<Button-1>', on_press, add='+')
+        c.bind('<B1-Motion>', on_motion, add='+')
+        c.bind('<ButtonRelease-1>', on_release, add='+')
+        c.bind('<Motion>', on_motion, add='+')
 
     def _qr_photo(self):
         size = _px(176)
@@ -912,12 +1504,16 @@ class App:
             ch = _DESIGN_H
         # 记下这一帧是按什么尺寸画的，尺寸看门狗据此判断要不要补画
         self._drawn_for = (c.winfo_width(), c.winfo_height())
-        need_h = 748 if self.qr_visible else _DESIGN_H
+        # 主界面恒为「在线设备页」。v4.2：按钮组贴底、设备网格吃掉中间所有空间，
+        # 所以设计高度不再写死 748，而是按窗口实际高度算 —— 窗口里不会再出现空带。
+        min_h = 560
         # 等比取小：内容永远完整、不变形；窗口几何完全交给用户控制，绝不回写
-        scale = min(cw / float(_DESIGN_W), ch / float(need_h))
-        _UI_SCALE = max(0.7, min(2.6, scale))
-        W, H = _px(470), _px(need_h)
-        ox, oy = (cw - W) // 2, (ch - H) // 2
+        scale = min(cw / float(_DESIGN_W), ch / float(min_h))
+        _UI_SCALE = max(0.55, min(2.6, scale))
+        W = _px(470)
+        H = max(_px(min_h), int(ch / _UI_SCALE))
+        ox, oy = (cw - W) // 2, 0
+        self._frame = (ox, oy, W, H, cw, ch)
         c.delete('all')
         self._imgs = []
         self._btn_photos = {}
@@ -926,62 +1522,347 @@ class App:
             self._imgs.append(img)
             return img
 
-        bg = keep(aurora_background(cw, ch))
+        bg = keep(aurora_background(cw, ch, corner_r=_px(CORNER_PX) if FRAMELESS else 0))
         c.create_image(0, 0, image=bg, anchor='nw')
 
-        mark = keep(brand_mark_image(_px(40)))
-        c.create_image(ox + _px(18), oy + _px(16), image=mark, anchor='nw')
-        sub = '电脑端 · LAN Bridge' if self._is_lan() else '电脑端 · 云主机版'
+        mark = keep(brand_mark_image(_px(56)))
+        c.create_image(ox + _px(16), oy + _px(12), image=mark, anchor='nw')
+        devs_n = len(getattr(self, '_devices', []) or [])
+        sub = '电脑端 · 一起帮版' if not devs_n else '电脑端 · 一起帮版 · %d 台在线' % devs_n
         head = keep(header_overlay(W, '帮帮豆包', sub))
-        c.create_image(ox, oy + _px(4), image=head, anchor='nw')
-        ok = self._pill_ok()
-        if self._service_paused:
-            ok, pill_text = False, '已停止'
-        else:
-            pill_text = '已连接' if ok else ('离线' if ok is False else '检测中')
-        pill = keep(status_pill_image(_px(130), _px(30), ok, pill_text))
+        c.create_image(ox, oy + _px(2), image=head, anchor='nw')
+        # 状态按钮：WiFi 信号 + 云朵，各自反映一条链路；点它才弹二维码浮层
+        wifi, cloud, label = self._link_states()
+        pw, ph = self._pill_size()
+        pill = keep(status_pill_image(pw, ph, wifi, cloud, label,
+                                      expanded=self.qr_overlay))
         self._pill_photo = pill
-        self._pill_item = c.create_image(ox + W - _px(148), oy + _px(21),
+        pill_gap = _px(52) if FRAMELESS else _px(20)   # 无边框时给收起按钮让位
+        self._pill_item = c.create_image(ox + W - pw - pill_gap, oy + _px(18),
                                          image=pill, anchor='nw')
+        c.tag_bind(self._pill_item, '<Button-1>', lambda e: self.toggle_qr_overlay())
+        c.tag_bind(self._pill_item, '<Enter>', lambda e: c.config(cursor='hand2'))
+        c.tag_bind(self._pill_item, '<Leave>', lambda e: c.config(cursor=''))
 
-        stext, scolor = self._status_info()
-        card = keep(info_card(_px(438), _px(174), stext, scolor,
-                              self._is_lan(), SERVER_URL, TOKEN,
-                              getattr(self, 'addr_visible', False), *self._lan_args()))
-        self._card_top = oy + _px(72)
-        self._card_item = c.create_image(ox + _px(4), self._card_top, image=card, anchor='nw')
-        c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
-        c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
+        if FRAMELESS:
+            # 自绘「收起」按钮（原来的系统 ✕ 随标题栏一起去掉了）
+            bs = _px(28)
+            self._close_photo = keep(chrome_btn_image(bs))
+            self._close_photo_hi = keep(chrome_btn_image(bs, hover=True))
+            self._close_item = c.create_image(ox + W - bs - _px(12), oy + _px(19),
+                                              image=self._close_photo, anchor='nw')
+            c.tag_bind(self._close_item, '<Button-1>', lambda e: self.minimize_to_tray())
+            c.tag_bind(self._close_item, '<Enter>',
+                       lambda e: (c.itemconfig(self._close_item, image=self._close_photo_hi),
+                                  c.config(cursor='hand2')))
+            c.tag_bind(self._close_item, '<Leave>',
+                       lambda e: (c.itemconfig(self._close_item, image=self._close_photo),
+                                  c.config(cursor='')))
 
-        btn_y = _px(270)
-        if self.qr_visible:
-            qcard = keep(glass_card(_px(438), _px(204), 20))
-            c.create_image(ox + _px(4), oy + _px(258), image=qcard, anchor='nw')
-            qp = self._qr_photo()
-            c.create_image(ox + (W - _px(176)) // 2, oy + _px(274),
-                           image=qp, anchor='nw')
-            btn_y = _px(486)
+        # v4.2：按钮组贴底（主 58 + 16 + 56 + 12 + 56 = 198，底部留 36），
+        # 设备网格吃掉头部与按钮之间全部剩余空间，窗口里不再出现空带。
+        btn_y = int(round(ch - _px(36 + 198)))
+
+        # v4.1：去掉「在线设备」标题条（台数已并进副标题），整块空间还给设备网格
+        self._draw_device_grid(c, ox, oy, keep,
+                               area_top=oy + _px(100), area_bot=btn_y - _px(10))
 
         main_label = '■  一键停止服务' if not self._service_paused else '一键开启服务'
-        self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(46),
+        self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(58),
                          main_label, self.toggle_services,
                          'navy' if not self._service_paused else 'green')
-        gy = btn_y + _px(58)
+        gy = btn_y + _px(74)
         auto_on = is_autostart_enabled()
+        # 一起帮版：去掉「复制配对信息」「显示配对说明」，剩下 4 个重排为 2×2
+        # （配对只靠右上角状态按钮展开的二维码）
         items = [
-            ('复制配对信息', self.copy_pair, 'accent'),
             ('打开服务状态页', self.open_status, 'glass'),
-            ('打开互传文件夹', self.open_transfer, 'green'),
-            ('设置接收文件夹', self.set_transfer_dir, 'purple'),
-            ('收起配对二维码' if self.qr_visible else '显示配对二维码', self.toggle_qr, 'glass'),
+            ('打开互传文件夹', self.open_transfer, 'glass'),
+            ('设置接收文件夹', self.set_transfer_dir, 'glass'),
             ('开机自启：已开' if auto_on else '开机自启：关闭',
-             self.toggle_autostart_redraw, 'green' if auto_on else 'gray'),
+             self.toggle_autostart_redraw, 'glass'),
         ]
         for i, (label, cmd, style) in enumerate(items):
             col, row = i % 2, i // 2
             x = ox + _px(16) + col * _px(225)
-            y = oy + gy + row * _px(56)
-            self._add_button(x, y, _px(213), _px(46), label, cmd, style)
+            y = oy + gy + row * _px(68)
+            self._add_button(x, y, _px(213), _px(56), label, cmd, style)
+
+        # 整屏重绘（缩放/设备变化/一键开关）时按当前开关把浮层补回上层；
+        # 但连接状态变化走 _refresh_status → 只换状态按钮那张图，不触发这里。
+        if getattr(self, 'qr_overlay', False):
+            self._draw_qr_overlay()
+
+    # ---------- 一起帮版：双链路状态 / 二维码浮层 ----------
+    def _pill_size(self):
+        return (_px(152), _px(26))
+
+    def _link_states(self):
+        """返回 (WiFi 状态, 云状态, 总文字)。
+
+        WiFi  = 局域网直连：有手机 via=lan 正在用 → active；
+                本机服务在跑 → ready（链路就绪待连）；服务挂 → bad。
+                不掺防火墙配置（那是"放行设置"，不是"连接状态"），
+                避免启动瞬间 netsh 探测抖动把图标误报成橙色。
+        云    = 云主机链路：agent 在线 → active/ready；掉线 → bad。
+        两态都取设备心跳里的 via 字段（APP 上报当前链路）+ 本机探测结果。
+        """
+        st = getattr(self, '_st', {})
+        local, pub = st.get('local'), st.get('pub')
+        devs = getattr(self, '_devices', []) or []
+        via = [str(d.get('via') or '').lower() for d in devs]
+        has_lan = any(v in ('lan', 'wifi', 'local') for v in via)
+        has_wan = any(v in ('wan', 'relay', 'cloud') for v in via)
+        if getattr(self, '_service_paused', False):
+            return ('off', 'off', '已停止')
+        # WiFi 直连：只看服务在不在 + 有没有手机真的走 LAN
+        if local is False:
+            wifi = 'bad'
+        elif local is True:
+            wifi = 'active' if has_lan else 'ready'
+        else:
+            wifi = 'off'
+        # 云主机
+        if pub is True:
+            cloud = 'active' if has_wan else 'ready'
+        elif pub is False:
+            cloud = 'bad'
+        else:
+            cloud = 'off'
+        if wifi in ('active', 'ready') and cloud in ('active', 'ready'):
+            label = '已连接'
+        elif wifi in ('bad', 'off') and cloud in ('bad', 'off'):
+            label = '离线' if (wifi == 'bad' or cloud == 'bad') else '检测中'
+        else:
+            label = '部分连接'
+        return (wifi, cloud, label)
+
+    def _update_pill_only(self):
+        """状态刷新只替换右上角按钮那张图，主界面 items 一个都不动。"""
+        c = getattr(self, 'canvas', None)
+        if c is None or not hasattr(self, '_pill_item'):
+            return
+        wifi, cloud, label = self._link_states()
+        pw, ph = self._pill_size()
+        img = status_pill_image(pw, ph, wifi, cloud, label,
+                                expanded=getattr(self, 'qr_overlay', False))
+        self._imgs.append(img)
+        self._pill_photo = img
+        try:
+            c.itemconfig(self._pill_item, image=img)
+        except Exception:
+            pass
+
+    def toggle_qr_overlay(self):
+        """二维码浮层的唯一开关：只有点右上角状态按钮（或托盘菜单）才切换。
+
+        显示时只往 Canvas 上层追加 items，隐藏时只删这一层；
+        主界面背景从头到尾不重排、不替换、不消失。
+        """
+        self.qr_overlay = not getattr(self, 'qr_overlay', False)
+        if self.qr_overlay:
+            self._draw_qr_overlay()
+        else:
+            try:
+                self.canvas.delete('qr_overlay')
+            except Exception:
+                pass
+            # 浮层打开期间攒下的设备变化，关掉后一次性重画
+            if getattr(self, '_dev_dirty', False):
+                self._dev_dirty = False
+                self._draw_canvas()
+                return
+        self._update_pill_only()
+
+    def toggle_collapse(self):
+        """兼容托盘菜单旧调用名，语义已改为「开关二维码浮层」。"""
+        self.toggle_qr_overlay()
+
+    def _draw_qr_overlay(self):
+        """把二维码浮层画在主界面上层（独立 tag，点击任意处收起）。"""
+        c = getattr(self, 'canvas', None)
+        f = getattr(self, '_frame', None)
+        if c is None or not f:
+            return
+        ox, oy, W, H, cw, ch = f
+        try:
+            c.delete('qr_overlay')
+        except Exception:
+            pass
+        mask = overlay_mask(cw, ch, corner_r=_px(CORNER_PX) if FRAMELESS else 0)
+        card_w, card_h = _px(330), _px(400)
+        card = qr_overlay_card(
+            card_w, card_h, self._qr_src, '扫码配对',
+            ['用「帮帮豆包」APP 扫码配对', '连上后自动出现在设备列表里'],
+            '点任意处或右上角图标收起')
+        self._overlay_imgs = [mask, card]     # 覆盖旧引用，避免反复开关堆积
+        c.create_image(0, 0, image=mask, anchor='nw', tags=('qr_overlay',))
+        c.create_image(ox + (W - card_w) // 2, oy + (H - card_h) // 2,
+                       image=card, anchor='nw', tags=('qr_overlay',))
+        c.tag_bind('qr_overlay', '<Button-1>', lambda e: self.toggle_qr_overlay())
+        c.tag_bind('qr_overlay', '<Enter>', lambda e: c.config(cursor='hand2'))
+        c.tag_bind('qr_overlay', '<Leave>', lambda e: c.config(cursor=''))
+        c.tag_raise('qr_overlay')
+
+    def _draw_device_grid(self, c, ox, oy, keep, area_top=None, area_bot=None):
+        """在线设备网格：按数量自适应列数与图标大小，整体水平/垂直居中。"""
+        self._device_hits = []
+        devs = [dict(d) for d in (getattr(self, '_devices', []) or [])][:7]
+        chips = [{'id': d.get('id'), 'name': d.get('name') or '未命名', 'is_pc': False}
+                 for d in devs]
+        chips.append({'id': 'pc', 'name': '这台电脑', 'is_pc': True})
+        chips = chips[:8]
+        n = len(chips)
+        # 设备少 → 少列大图标；设备多 → 多列小图标（图标内部按比例绘制）
+        if n <= 1:
+            cols, k = 1, 2.05
+        elif n <= 2:
+            cols, k = 2, 1.60
+        elif n <= 4:
+            cols, k = 2, 1.40
+        elif n <= 6:
+            cols, k = 3, 1.12
+        else:
+            cols, k = 4, 0.96
+        # v4.1 瘦身：卡片改竖长比例（96×84），比原来的 100×68 更窄更挺，
+        # 内部留白同步收紧，同样的面积能放下更大的图标与名字。
+        w, h = int(_px(96) * k), int(_px(84) * k)
+        gx, gy = _px(14), _px(12)
+        rows = (n + cols - 1) // cols
+        total_w = cols * w + (cols - 1) * gx
+        total_h = rows * h + (rows - 1) * gy
+        # 可用区域：副标题下方到按钮区上方，网格 + 提示整体垂直居中
+        if area_top is None:
+            area_top = oy + _px(104)
+        if area_bot is None:
+            area_bot = oy + _px(492)
+        hint_h = _px(46) if n <= 4 else 0
+        y0 = area_top + max(0, (area_bot - area_top - total_h - hint_h) // 2)
+        x0 = ox + (_px(470) - total_w) // 2
+        for i, d in enumerate(chips):
+            col, row = i % cols, i // cols
+            x = x0 + col * (w + gx)
+            y = y0 + row * (h + gy)
+            img = keep(device_chip_image(w, h, d['name'], is_pc=d['is_pc']))
+            item = c.create_image(x, y, image=img, anchor='nw')
+            c.tag_bind(item, '<Button-1>', lambda e, dd=d: self._on_device_click(dd))
+            c.tag_bind(item, '<Enter>', lambda e: c.config(cursor='hand2'))
+            c.tag_bind(item, '<Leave>', lambda e: c.config(cursor=''))
+            self._device_hits.append((x, y, x + w, y + h, d['id'], d['name']))
+        if n <= 4:
+            hint = ('暂无手机连接 · 点右上角图标扫码'
+                    if not devs else
+                    '拖文件到图标即可发送 · 点图标可多选')
+            hw, hh = _px(410), _px(24)
+            himg = keep(hint_bar_image(hw, hh, hint))
+            c.create_image(ox + (_px(470) - hw) // 2, y0 + total_h + _px(12),
+                           image=himg, anchor='nw')
+
+    def _device_tick(self):
+        """后台拉在线设备；只在列表签名变化时重绘，避免闪屏。"""
+        def work():
+            try:
+                devs = device_list_fetch()
+            except Exception:
+                devs = []
+            try:
+                self.root.after(0, lambda: self._apply_devices(devs))
+            except Exception:
+                pass
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except Exception:
+            pass
+        try:
+            self.root.after(DEV_REFRESH_MS, self._device_tick)
+        except Exception:
+            pass
+
+    def _apply_devices(self, devs):
+        sig = tuple((d.get('id'), d.get('name'), d.get('via')) for d in devs)
+        if sig == getattr(self, '_dev_sig', None):
+            return
+        self._dev_sig = sig
+        self._devices = devs
+        if getattr(self, 'hidden', False):
+            return
+        if getattr(self, 'qr_overlay', False):
+            # 浮层打开时背景主界面保持不变，只记脏标记，关掉后再补画
+            self._dev_dirty = True
+            self._update_pill_only()   # 链路可能变了，只更新状态图标
+            return
+        self._draw_canvas()
+
+    def _hit_device(self, pt):
+        """把拖放落点（窗口客户区坐标）映射到某个设备图标。"""
+        if not pt:
+            return None
+        try:
+            x, y = int(pt[0]), int(pt[1])
+            for (x1, y1, x2, y2, did, name) in getattr(self, '_device_hits', []):
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    return {'id': did, 'name': name}
+        except Exception:
+            pass
+        return None
+
+    def _on_device_click(self, d):
+        """点击设备图标 → 多选文件对话框（拖放的兜底路径）。"""
+        from tkinter import filedialog
+        try:
+            paths = filedialog.askopenfilenames(
+                title='选择要发给「%s」的文件（可多选）' % d['name'])
+        except Exception:
+            return
+        if not paths:
+            return
+        prepared = [(p, os.path.basename(p), False) for p in paths]
+        threading.Thread(target=self._send_prepared_to_device,
+                         args=(prepared, d), daemon=True).start()
+
+    def _prepare_drop_files(self, paths):
+        """把拖入的目录打成临时 zip，统一成 [(本地路径, 显示名, 是否临时)]。"""
+        import tempfile
+        import zipfile
+        out = []
+        for src in paths:
+            if not os.path.exists(src):
+                continue
+            name = os.path.basename(src.rstrip('/\\'))
+            if os.path.isdir(src):
+                try:
+                    fd, tmp = tempfile.mkstemp(suffix='.zip', prefix='bbd_')
+                    os.close(fd)
+                    with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zf:
+                        for dp, _dns, fns in os.walk(src):
+                            for fn in fns:
+                                fp = os.path.join(dp, fn)
+                                zf.write(fp, os.path.relpath(fp, os.path.dirname(src)))
+                    out.append((tmp, name + '.zip', True))
+                except Exception:
+                    pass
+            else:
+                out.append((src, name, False))
+        return out
+
+    def _send_prepared_to_device(self, prepared, target):
+        ok, fail = 0, []
+        for p, name, is_temp in prepared:
+            good, err = device_send_file(p, target['id'], name)
+            if good:
+                ok += 1
+            else:
+                fail.append(name + ':' + str(err)[:40])
+            if is_temp:
+                try:
+                    os.unlink(p)
+                except Exception:
+                    pass
+        msg = '已发给 %s：%d 个文件 → 手机 Download/helpdoubao' % (target['name'], ok)
+        if fail:
+            msg += '（%d 个失败：%s）' % (len(fail), fail[0])
+        self._notify_msg = msg
+        self._need_refresh = True
 
     def _bind_zoom(self):
         self.root.bind('<Configure>', self._on_configure)
@@ -1020,47 +1901,22 @@ class App:
                 'action=allow protocol=TCP localport=8787 profile=private' % FW_RULE)
 
     def _on_card_click(self, event):
-        """点卡片里的「手动填地址」提示行：展开 / 收起手动连接地址。"""
-        top = getattr(self, '_card_top', 0) + _px(20)
-        rel = event.y - top
-        if getattr(self, 'addr_visible', False):
-            if _px(70) <= rel <= _px(132):
-                self.addr_visible = False
-                self._reclip_card()
-        else:
-            if _px(116) <= rel <= _px(144):
-                if fw_rule_exists() is False:
-                    self.fix_firewall()
-                return
-            if _px(70) <= rel <= _px(96):
-                self.addr_visible = True
-                self._reclip_card()
+        """标题条不再是可点热区：二维码只由右上角状态按钮开关。
+
+        旧版「手动填地址 / 展开卡片」热区已移除，避免误触弹出浮层。
+        """
+        return
 
     def _on_card_motion(self, event):
-        """鼠标移到「手动填地址」提示行上时变成小手，提示可点。"""
-        top = getattr(self, '_card_top', 0) + _px(20)
-        rel = event.y - top
-        if getattr(self, 'addr_visible', False):
-            hot = (_px(70) <= rel <= _px(132))
-        else:
-            hot = (_px(70) <= rel <= _px(96)) or (_px(116) <= rel <= _px(144))
+        """标题条不做 hover 热区。"""
         try:
-            self.canvas.config(cursor='hand2' if hot else '')
+            self.canvas.config(cursor='')
         except Exception:
             pass
 
     def _reclip_card(self):
-        """只重画信息卡，避免整屏闪一下。"""
-        c = getattr(self, 'canvas', None)
-        if c is None or not hasattr(self, '_card_item'):
-            self._draw_canvas()
-            return
-        stext, scolor = self._status_info()
-        card = info_card(_px(438), _px(174), stext, scolor,
-                         self._is_lan(), SERVER_URL, TOKEN,
-                         getattr(self, 'addr_visible', False), *self._lan_args())
-        self._imgs.append(card)
-        c.itemconfig(self._card_item, image=card)
+        """状态刷新时整屏重画：设备页 / 二维码页都由 _draw_canvas 统一绘制。"""
+        self._draw_canvas()
 
     def _watch_size(self):
         """尺寸看门狗：Canvas 实际尺寸与上一帧绘制尺寸不一致就补画。
@@ -1119,6 +1975,8 @@ class App:
         self._in_zoom = True
         try:
             self._draw_canvas()
+            if not FRAMELESS:
+                _round_window(self.root)     # 尺寸变了圆角区域要跟着重裁
         finally:
             self._in_zoom = False
 
@@ -1144,26 +2002,13 @@ class App:
             self.canvas.itemconfig(item, image=pair[1] if on else pair[0])
 
     def _refresh_status(self):
-        """更新状态胶囊与卡片内的状态文字（都用 PIL 重渲染图片）。"""
-        c = getattr(self, 'canvas', None)
-        if c is None:
-            return
-        ok = self._pill_ok()
-        if getattr(self, '_service_paused', False):
-            ok, ptext = False, '已停止'
-        else:
-            ptext = '已连接' if ok else ('离线' if ok is False else '检测中')
-        new_pill = status_pill_image(_px(130), _px(30), ok, ptext)
-        self._imgs.append(new_pill)
-        self._pill_photo = new_pill
-        if hasattr(self, '_pill_item'):
-            c.itemconfig(self._pill_item, image=new_pill)
-        stext, scolor = self._status_info()
-        new_card = info_card(_px(438), _px(174), stext, scolor, self._is_lan(), SERVER_URL, TOKEN,
-                             getattr(self, 'addr_visible', False), *self._lan_args())
-        self._imgs.append(new_card)
-        if hasattr(self, '_card_item'):
-            c.itemconfig(self._card_item, image=new_card)
+        """状态探测回来后只更新右上角按钮的双图标。
+
+        以前这里会把主界面卡片整张换成「连接手机」说明卡，
+        表现为「每次连接变化都会弹出一块东西 / 显示紊乱」，现已彻底移除：
+        主界面、设备页、浮层都不因状态刷新而重绘。
+        """
+        self._update_pill_only()
 
     def _probe(self):
         """后台线程探测本地+公网状态，避免卡界面。"""
@@ -1277,49 +2122,46 @@ class App:
         except Exception:
             self.tray.notify('帮帮豆包', '打开失败，请手动打开：' + folder)
 
-    def on_files_dropped(self, paths):
-        """拖入窗口的文件 -> 复制到 transfer/auto，手机 APP 自动拉取到 Download/helpdoubao。"""
+    def on_files_dropped(self, paths, drop_pt=None):
+        """一起帮版：落在设备图标上=定向发给他；落在空白处=原来的广播行为。"""
+        target = self._hit_device(drop_pt) if drop_pt else None
+        prepared = self._prepare_drop_files(paths)
+        if not prepared:
+            return
+        if target:
+            threading.Thread(target=self._send_prepared_to_device,
+                             args=(prepared, target), daemon=True).start()
+            return
         import shutil
         import time as _t
         ok = 0
         fail = []
         try:
-            os.makedirs(get_auto_dir(), exist_ok=True)
+            auto = get_auto_dir()
+            os.makedirs(auto, exist_ok=True)
         except Exception as e:
             self._notify_msg = '建传输目录失败：' + str(e)
             return
-        for src in paths:
-            if not os.path.exists(src):
-                continue
+        for p, name, is_temp in prepared:
             try:
-                name = os.path.basename(src)
-                name = name.replace('/', '_').replace('\\', '_')
-                if os.path.isdir(name if False else src):
-                    # 目录：打包成 zip
-                    import zipfile
-                    base = os.path.splitext(name)[0]
-                    dest = os.path.join(get_auto_dir(), base + '.zip')
-                    n = 1
-                    while os.path.exists(dest):
-                        dest = os.path.join(get_auto_dir(), base + '_%d.zip' % n); n += 1
-                    with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as zf:
-                        for dp, dns, fns in os.walk(src):
-                            for fn in fns:
-                                fp = os.path.join(dp, fn)
-                                zf.write(fp, os.path.relpath(fp, os.path.dirname(src)))
-                    ok += 1
+                dest = os.path.join(auto, name)
+                if os.path.exists(dest):
+                    stem, ext = os.path.splitext(name)
+                    dest = os.path.join(auto, stem + '_' + str(int(_t.time())) + ext)
+                if is_temp:
+                    shutil.move(p, dest)
                 else:
-                    dest = os.path.join(get_auto_dir(), name)
-                    if os.path.abspath(dest) == os.path.abspath(src):
-                        continue
-                    if os.path.exists(dest):
-                        stem, ext = os.path.splitext(name)
-                        dest = os.path.join(get_auto_dir(), stem + '_' + str(int(_t.time())) + ext)
-                    shutil.copy2(src, dest)
-                    ok += 1
+                    shutil.copy2(p, dest)
+                ok += 1
             except Exception as e:
-                fail.append(os.path.basename(src) + ':' + str(e))
-        msg = '已加入 %d 个文件，手机将自动收到' % ok
+                fail.append(name + ':' + str(e))
+            finally:
+                if is_temp and os.path.exists(p):
+                    try:
+                        os.unlink(p)
+                    except Exception:
+                        pass
+        msg = '已加入 %d 个文件，手机自动收到 → Download/helpdoubao' % ok
         if fail:
             msg += '（%d 个失败：%s）' % (len(fail), fail[0][:40])
         self._notify_msg = msg
@@ -1371,7 +2213,7 @@ class App:
         want = not is_autostart_enabled()
         now = set_autostart(want)
         if now == want:
-            self.tray.notify('帮帮豆包（云主机版）',
+            self.tray.notify('帮帮豆包（一起帮版）',
                              '已开启：下次开机自动启动' if now else '已关闭开机自启')
             return now == want
         else:
@@ -1395,6 +2237,8 @@ class App:
             (6, '设置接收文件夹'),
             (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
             (8, '放行局域网端口（防火墙）'),
+            (9, ('显示配对二维码' if not getattr(self, 'qr_overlay', False)
+                 else '收起二维码（显示设备）')),
             (4, '退出'),
         ])
         if sel == 1:
@@ -1411,6 +2255,8 @@ class App:
             self.root.after(0, self.toggle_services)
         elif sel == 8:
             self.root.after(0, self.fix_firewall)
+        elif sel == 9:
+            self.root.after(0, self.toggle_collapse)
         elif sel == 4:
             self.root.after(0, self.quit)
 

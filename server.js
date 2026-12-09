@@ -223,6 +223,85 @@ function saveQueue(q) { fs.writeFileSync(QUEUE_FILE, JSON.stringify(q, null, 2),
 function loadInbox() { return loadJSON(INBOX_FILE, []); }
 function saveInbox(a) { fs.writeFileSync(INBOX_FILE, JSON.stringify(a, null, 2), 'utf8'); }
 
+// ============ 一起帮版：在线设备表 + 定向收件箱 ============
+// 设备身份用 APP 持久化的 deviceId，不用 IP（IP 会变、多台手机可能同一 NAT 出口）。
+// 云端中转把 /api/* 变成 job 转发到本机，所以这一层只在这里实现，两条链路都生效。
+const DEV_TTL_MS = 30 * 1000;            // 30 秒无心跳视为离线
+const DEV_MAX = 24;                      // 最多同时在线设备数
+const DEV_INBOX_TTL_MS = 24 * 3600 * 1000;
+// 已确认收件的文件不能立刻删：系统 DownloadManager 是异步发起 GET 的，
+// 旧逻辑在下载入队后马上 ack 并 unlink，下载器随后只能拿到 404（通知栏「下载失败」）。
+// 打标记后保留这段时间，让慢到的下载请求仍能取到文件。
+const DEV_ACK_KEEP_MS = 15 * 60 * 1000;
+const DEV_FILE_MAX = 200 * 1024 * 1024;  // 本机直连 / 托盘拖放
+const DEV_RELAY_FILE_MAX = 1024 * 1024;  // 云主机链路（body 要 base64 进数据库）
+const DEV_INBOX_FILE = path.join(__dirname, '_device_inbox.json');
+const DEV_INBOX_ROOT = path.join(TRANSFER_DIR, 'inbox');
+const _devices = new Map();
+
+function devCleanId(s) {
+  const v = String(s == null ? '' : s).trim();
+  return /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : '';
+}
+function devCleanName(s) {
+  const v = String(s == null ? '' : s).replace(/[\r\n\t<>]/g, ' ').trim();
+  return v.slice(0, 32) || '未命名设备';
+}
+function devSafeFile(s) {
+  const v = path.basename(String(s == null ? '' : s).replace(/\\/g, '/'))
+    .replace(/[\\/:*?"<>|]/g, '_').trim();
+  return (v && v !== '.' && v !== '..') ? v : '';
+}
+function devPrune(now) {
+  for (const [k, d] of _devices) if (now - d.lastSeen > DEV_TTL_MS) _devices.delete(k);
+  if (_devices.size > DEV_MAX) {
+    const oldest = [..._devices.values()].sort((a, b) => a.lastSeen - b.lastSeen)
+      .slice(0, _devices.size - DEV_MAX);
+    for (const d of oldest) _devices.delete(d.id);
+  }
+}
+function devPublic(d) {
+  return { id: d.id, name: d.name, platform: d.platform, via: d.via, lastSeen: d.lastSeen };
+}
+function devList() {
+  const now = Date.now();
+  devPrune(now);
+  return [..._devices.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh')).map(devPublic);
+}
+function devInboxLoad() {
+  const a = loadJSON(DEV_INBOX_FILE, []);
+  return Array.isArray(a) ? a : [];
+}
+function devInboxSave(a) {
+  try { fs.writeFileSync(DEV_INBOX_FILE, JSON.stringify(a, null, 2), 'utf8'); } catch (_) {}
+}
+function devInboxPrune(a) {
+  const now = Date.now();
+  const cutoff = now - DEV_INBOX_TTL_MS;      // 未确认：24 小时
+  const ackCutoff = now - DEV_ACK_KEEP_MS;    // 已确认：再留 15 分钟给下载器
+  return a.filter((x) => {
+    const expired = x.ackedAt
+      ? (x.ackedAt < ackCutoff)
+      : ((x.createdAt || 0) < cutoff);
+    // 物理文件被外部删掉的记录也没必要留着
+    if (expired || !x.path || !fs.existsSync(x.path)) {
+      try { fs.unlinkSync(x.path); } catch (_) {}
+      try { fs.rmdirSync(path.dirname(x.path)); } catch (_) {}
+      return false;
+    }
+    return true;
+  });
+}
+function devContentType(file) {
+  const ext = path.extname(file).toLowerCase();
+  return {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif', '.pdf': 'application/pdf', '.zip': 'application/zip',
+    '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
+    '.json': 'application/json', '.apk': 'application/vnd.android.package-archive',
+  }[ext] || 'application/octet-stream';
+}
+
 // 给 python 子进程一个干净的环境：强制 UTF-8 IO
 const PY_ENV = Object.assign({}, process.env, {
   PYTHONIOENCODING: 'utf-8',
@@ -412,6 +491,19 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
 
+  // CORS 预检：手机 WebView / 浏览器跨域调 /api/* 时会先发 OPTIONS（带 X-Token、
+  // JSON 或二进制 Content-Type 的请求都不是「简单请求」）。预检不带业务 token，
+  // 所以必须在鉴权之前直接回 204，否则浏览器会认为跨域被拒，所有接口都调不通。
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'Content-Type, X-Token, Authorization, X-Bbd-Link',
+      'access-control-max-age': '86400',
+    });
+    return res.end();
+  }
+
   if (p === '/healthz') {
     return sendJSON(res, 200, { ok: true, service: 'doubao-bridge', v: 2, time: Date.now() });
   }
@@ -470,6 +562,157 @@ async function handle(req, res) {
   }
 
   try {
+    // ---- 一起帮版：设备注册 / 心跳（一次请求同时拿到在线列表）----
+    if (p === '/api/device/hello' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = devCleanId(body.id);
+      if (!id) return sendJSON(res, 400, { error: 'invalid device id' });
+      const prev = _devices.get(id);
+      _devices.set(id, {
+        id,
+        name: devCleanName(body.name || (prev && prev.name)),
+        platform: String(body.platform || 'android').slice(0, 24),
+        via: String(body.via || '').slice(0, 12),
+        lastSeen: Date.now(),
+      });
+      return sendJSON(res, 200, {
+        ok: true, self: devPublic(_devices.get(id)),
+        devices: devList(), ttl: Math.round(DEV_TTL_MS / 1000),
+      });
+    }
+
+    // ---- 一起帮版：在线设备列表（托盘走本机，APP 按链路降频轮询）----
+    if (p === '/api/device/list') {
+      return sendJSON(res, 200, { ok: true, count: devList().length, devices: devList(), now: Date.now() });
+    }
+
+    // ---- 一起帮版：定向投递文件（raw body + ?name=，一次一个文件，多文件由调用方循环）----
+    // to=<deviceId> | to=pc（存进电脑互传文件夹）| to=all（广播给所有在线手机）
+    if (p === '/api/device/send' && req.method === 'POST') {
+      const rawTo = String(url.searchParams.get('to') || '').trim();
+      const online = devList();
+      let targets;
+      if (rawTo === 'all') targets = online.map((d) => d.id);
+      else if (rawTo === 'pc') targets = ['pc'];
+      else {
+        const ids = new Set(online.map((d) => d.id));
+        targets = rawTo.split(',').map(devCleanId).filter((x) => x && ids.has(x));
+      }
+      if (!targets.length) {
+        return sendJSON(res, 400, {
+          error: 'target device offline or unknown',
+          hint: 'to 必须是当前在线的 deviceId、pc 或 all',
+          online: online.map((d) => ({ id: d.id, name: d.name })),
+        });
+      }
+      const name = devSafeFile(url.searchParams.get('name'));
+      if (!name) return sendJSON(res, 400, { error: 'invalid filename' });
+      const from = devCleanId(url.searchParams.get('from')) || 'pc';
+      const fromName = devCleanName(url.searchParams.get('fromName') || '电脑');
+      const max = req.headers['x-bbd-link'] === 'relay' ? DEV_RELAY_FILE_MAX : DEV_FILE_MAX;
+      let buf;
+      try { buf = await readBinary(req, max); }
+      catch (e) { return sendJSON(res, 413, { error: 'file too large', limit: max }); }
+      if (!buf.length) return sendJSON(res, 400, { error: 'empty file' });
+
+      const a = devInboxPrune(devInboxLoad());
+      const made = [];
+      for (const tid of targets.slice(0, DEV_MAX)) {
+        let dest = null, rec = null, pub = null;
+        if (tid === 'pc') {
+          dest = resolveSafe(TRANSFER_DIR, name);
+          if (dest && fs.existsSync(dest)) {
+            const ext = path.extname(name), base = name.slice(0, name.length - ext.length);
+            dest = path.join(TRANSFER_DIR, base + '_' + Date.now() + ext);
+          }
+        } else {
+          const dir = resolveSafe(DEV_INBOX_ROOT, tid);
+          if (!dir) continue;
+          try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { continue; }
+          const fid = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          dest = path.join(dir, fid + '_' + name);
+          rec = {
+            id: fid, to: tid, from, fromName, name, size: buf.length,
+            path: dest, createdAt: Date.now(),
+          };
+          pub = { id: fid, to: tid, name, size: buf.length };
+        }
+        if (!dest) continue;
+        try { fs.writeFileSync(dest, buf); } catch (_) { continue; }
+        if (rec) { a.push(rec); made.push(pub); }
+        else made.push({ to: 'pc', name: path.basename(dest), size: buf.length });
+      }
+      devInboxSave(a);
+      return sendJSON(res, 200, { ok: true, sent: made.length, items: made });
+    }
+
+    // ---- 一起帮版：我的待收文件 ----
+    if (p === '/api/device/inbox') {
+      const mine = devCleanId(url.searchParams.get('deviceId'));
+      if (!mine) return sendJSON(res, 400, { error: 'invalid deviceId' });
+      const a = devInboxPrune(devInboxLoad());
+      devInboxSave(a);
+      // 已确认收件（ackedAt）的不再出现在待收列表，但物理文件仍保留 DEV_ACK_KEEP_MS，
+      // 供系统下载器慢到的 GET 取用。
+      const items = a.filter((x) => x.to === mine && !x.ackedAt).map((x) => ({
+        id: x.id, name: x.name, size: x.size, from: x.from,
+        fromName: x.fromName, createdAt: x.createdAt,
+      }));
+      return sendJSON(res, 200, { ok: true, count: items.length, items });
+    }
+
+    // ---- 一起帮版：下载待收文件（只允许读收件箱目录内、且属于该设备的记录）----
+    if (p === '/api/device/file') {
+      const mine = devCleanId(url.searchParams.get('deviceId'));
+      const fid = String(url.searchParams.get('id') || '');
+      const a = devInboxPrune(devInboxLoad());
+      devInboxSave(a);
+      // 允许读「已确认但仍在保留期内」的文件：DownloadManager 的请求可能晚于 ack 到达。
+      const rec = a.find((x) => x.id === fid && x.to === mine);
+      if (!rec) return sendJSON(res, 404, { error: 'file not found' });
+      const full = path.resolve(rec.path);
+      const root = path.resolve(DEV_INBOX_ROOT) + path.sep;
+      if (!full.startsWith(root) || !fs.existsSync(full)) {
+        return sendJSON(res, 404, { error: 'file missing' });
+      }
+      const buf = fs.readFileSync(full);
+      res.writeHead(200, {
+        'content-type': devContentType(full),
+        'content-length': buf.length,
+        'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(rec.name),
+        'access-control-allow-origin': '*',
+      });
+      return res.end(buf);
+    }
+
+    // ---- 一起帮版：确认收件（只打标记，不立刻删物理文件）----
+    // 旧版在这里 unlinkSync，导致系统 DownloadManager 随后的 GET 必然 404。
+    // 现在由 devInboxPrune 在 DEV_ACK_KEEP_MS 之后统一清掉文件与记录。
+    if (p === '/api/device/ack' && req.method === 'POST') {
+      const body = await readBody(req);
+      const mine = devCleanId(body.deviceId || url.searchParams.get('deviceId'));
+      if (!mine) return sendJSON(res, 400, { error: 'invalid deviceId' });
+      const a = devInboxLoad();
+      const ids = body.ids || [];
+      let removed = 0;
+      for (const x of a) {
+        const hit = x.to === mine && (body.all === true || ids.indexOf(x.id) >= 0);
+        if (!hit || x.ackedAt) continue;
+        x.ackedAt = Date.now();
+        removed++;
+      }
+      devInboxSave(a);
+      // 兼容老客户端：body.purge=true 才立即清物理文件（管理/测试用）
+      if (body.purge === true) {
+        const keep = devInboxLoad().filter((x) => x.to !== mine);
+        for (const x of a) {
+          if (x.to === mine) { try { fs.unlinkSync(x.path); } catch (_) {} }
+        }
+        devInboxSave(keep);
+      }
+      return sendJSON(res, 200, { ok: true, removed: removed, retained: true });
+    }
+
     // ---- 服务状态 ----
     if (p === '/api/status') {
       let wdOk = false, sessOk = false;

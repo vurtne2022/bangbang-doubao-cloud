@@ -50,6 +50,28 @@ body{font-family:var(--font);font-size:15px;color:var(--ink)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffd43b;flex:none}
 .dot.on{background:#69db7c;box-shadow:0 0 0 4px rgba(105,219,124,.16)}
 .dot.off{background:#ff8787;box-shadow:0 0 0 4px rgba(255,135,135,.14)}
+/* ---- 右上角连接状态按钮：圆点 + WiFi + 云朵 + 状态文字 + 展开箭头 ---- */
+button.au-dark-pill{-webkit-appearance:none;appearance:none;cursor:pointer;font-family:inherit;
+  gap:5px;padding:7px 11px;font-size:11.5px;letter-spacing:0;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
+button.au-dark-pill:hover{background:rgba(255,255,255,.22)}
+.au-dark-pill .pill-ic{width:15px;height:15px;flex:none;color:rgba(246,249,255,.30);transition:color .2s}
+.au-dark-pill .pill-ic.on{color:#69db7c;filter:drop-shadow(0 0 3px rgba(105,219,124,.6))}
+.au-dark-pill .pill-ic.ready{color:rgba(246,249,255,.72)}
+.au-dark-pill .pill-ic.off{color:rgba(246,249,255,.30)}
+.au-dark-pill .pill-ic.bad{color:#ff8787}
+.au-dark-pill .pill-chev{width:12px;height:12px;flex:none;opacity:.72;transition:transform .18s}
+.au-dark-pill.open .pill-chev{transform:rotate(180deg)}
+/* ---- 连接设置浮层：点右上角状态按钮才弹出，背景主界面不变动 ---- */
+.conn-overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-start;justify-content:center;
+  padding:58px 14px 24px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.conn-mask{position:absolute;inset:0;background:rgba(6,12,28,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.conn-sheet{position:relative;width:100%;max-width:460px;z-index:1}
+.conn-x{position:absolute;right:6px;top:-5px;z-index:2;width:30px;height:30px;padding:0;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1;
+  background:rgba(20,36,72,.78);color:#fff;border:1px solid rgba(255,255,255,.38);
+  box-shadow:0 4px 12px rgba(0,0,0,.22)}
+.conn-x svg{width:14px;height:14px}
 /* ---- 内容区 ---- */
 .au-page{padding:8px 14px 132px;display:flex;flex-direction:column;gap:10px;position:relative;z-index:1}
 /* ---- 冰玻表面 ---- */
@@ -136,6 +158,16 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:5px}
 @keyframes sp{to{transform:rotate(360deg)}}
 .note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:8px}
+/* 接收目录路径条：让「文件到哪去了」一眼可见 */
+.path-box{margin-top:10px;padding:10px 12px;border-radius:14px;background:var(--brand-soft);
+  border:1px solid rgba(59,102,230,.20);display:flex;align-items:center;gap:10px}
+.path-box .pico{width:32px;height:32px;border-radius:11px;background:rgba(255,255,255,.86);color:var(--brand);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.path-box .pico svg{width:18px;height:18px}
+.path-box .ptext{flex:1;min-width:0}
+.path-box .plabel{font-size:10.5px;color:var(--muted);line-height:1.4}
+.path-box .pval{font-size:12.5px;font-weight:700;color:var(--ink);word-break:break-all;margin-top:3px;line-height:1.4}
+.path-box button{padding:7px 12px;font-size:11.5px;white-space:nowrap;flex:none;margin:0}
 .confirm-box{background:rgba(255,244,224,.7);border:1px solid rgba(255,216,168,.7);border-radius:12px;padding:12px;margin-top:10px;font-size:13px;line-height:1.6}
 .dialog-text{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.75;max-height:70vh;overflow:auto;
   background:rgba(255,255,255,.7);border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -153,6 +185,12 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   border-radius:14px;padding:11px 15px;font-size:14px;font-weight:600;cursor:pointer;min-width:132px;border:1px solid rgba(255,255,255,.7)}
 .pick-btn svg{width:16px;height:16px}
 .picked{font-size:12px;color:var(--muted);margin-top:8px;word-break:break-all}
+.dev-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dev-chip{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12.5px;cursor:pointer}
+.dev-chip.on{border-color:transparent;background:var(--brand);color:#fff}
+.dev-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.dev-chip.on .dev-dot{background:#fff}
 /* ---- 对话消息气泡 ---- */
 .msg{padding:12px 14px;border-radius:16px;margin-bottom:10px;cursor:pointer;border:1px solid rgba(255,255,255,.9);
   background:rgba(255,255,255,.72);box-shadow:0 6px 16px -12px rgba(20,44,98,.3);transition:.16s}
@@ -211,6 +249,33 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
 .tabs button .badge-new{display:inline-block;background:#ff6b6b;color:#fff;font-size:9px;border-radius:8px;
   padding:1px 5px;vertical-align:top;margin-left:2px}
 .hidden{display:none!important}
+/* ---- 一起帮版：所有卡片右上角收起 ---- */
+.card{position:relative}
+.card-fold{position:absolute;right:12px;top:12px;width:28px;height:28px;padding:0;
+  display:flex;align-items:center;justify-content:center;border-radius:9px;
+  background:rgba(255,255,255,.62);color:var(--muted);border:1px solid rgba(22,42,86,.12);
+  box-shadow:none;font-size:13px;line-height:1}
+.card-fold svg{width:15px;height:15px;transition:transform .18s}
+/* 一起帮版 v3.7：折叠更彻底 —— 只剩一行标题，卡片压到最矮 */
+.card.folded>*:not(h2):not(.card-fold){display:none!important}
+.card.folded{padding-top:10px;padding-bottom:10px}
+.card.folded h2{margin:0;padding-right:34px;font-size:14px;line-height:22px}
+.card.folded h2 .bar{height:14px}
+.card.folded .card-fold{top:9px}
+.card.folded .card-fold svg{transform:rotate(180deg)}
+/* ---- 设备互传：图标网格（点图标即选文件） ---- */
+.dev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));gap:10px;margin-top:12px}
+.dev-tile{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:8px;min-height:104px;padding:12px 6px;border-radius:16px;text-align:center;
+  font-size:12px;font-weight:600;color:var(--accent-text);
+  background:rgba(255,255,255,.66);border:1px solid rgba(255,255,255,.8);
+  box-shadow:0 4px 12px -8px rgba(20,44,98,.32),inset 0 1px 0 rgba(255,255,255,.9)}
+.dev-tile:active{transform:scale(.97)}
+.dev-tile.sending{opacity:.55}
+.dev-tile .dev-ico{width:38px;height:38px;color:var(--accent-text)}
+.dev-tile .dev-ico svg{width:100%;height:100%}
+.dev-tile .dev-dot{position:absolute;right:10px;top:10px;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.dev-tile .dev-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dlg-send{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
 @media (min-width:600px){.au-page{max-width:560px;margin:0 auto}}
 @media (prefers-reduced-motion:reduce){.voice-pill .vp-wave i{animation:none}}
@@ -223,44 +288,23 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       <img class="mark" src="logo.png" alt="帮帮豆包" aria-hidden="true">
       <div>
         <h1 class="au-hd-title">帮帮豆包</h1>
-        <div class="au-hd-sub">手机遥控豆包 · 文件互传</div>
+        <div class="au-hd-sub">一起帮版 · 多设备互传</div>
       </div>
     </div>
-    <span class="au-dark-pill"><span class="dot off" id="dot"></span><span>连接状态</span></span>
+    <button type="button" class="au-dark-pill" id="connPill" aria-label="连接状态 / 打开连接设置">
+      <span class="dot off" id="dot"></span>
+      <svg class="pill-ic off" id="icWifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M1.8 8.6a16 16 0 0 1 20.4 0"/><path d="M5 12.2a11 11 0 0 1 14 0"/><path d="M8.4 15.8a6 6 0 0 1 7.2 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor" stroke="none"/>
+      </svg>
+      <svg class="pill-ic off" id="icCloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7.2 18.5h9.6a3.9 3.9 0 0 0 .5-7.77 6.1 6.1 0 0 0-11.6-1.4A3.6 3.6 0 0 0 7.2 18.5z"/>
+      </svg>
+      <span id="connPillText">未连接</span>
+      <svg class="pill-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
   </header>
 
   <main class="au-page">
-    <!-- 连接设置（连上后收起为一行，JS 逻辑保留） -->
-    <section class="card au-glass" id="connCard">
-      <h2><span class="bar"></span>连接设置</h2>
-      <div class="conn-summary" id="connSummary">
-        <span style="color:var(--ok);font-weight:600">● 已连接</span>
-        <span class="v" id="connSummaryUrl"></span>
-        <button class="edit" id="btnEditConn">更改</button>
-      </div>
-      <div id="connFields">
-        <label>桥接服务地址（带 http:// 或 https://）</label>
-        <input type="text" id="srv" placeholder="https://doubao.postrock.cc.cd">
-        <label>访问令牌 Token</label>
-        <input type="text" id="tok" placeholder="粘贴配对令牌">
-      </div>
-      <div class="row" id="linkRow" style="margin-top:10px;align-items:center;gap:10px;flex-wrap:wrap">
-        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">当前链路</span>
-        <span id="linkNow" style="font-size:13px;font-weight:600;flex:1;min-width:120px">—</span>
-        <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:13px;flex:0 0 auto;color:var(--muted)">
-          <input type="checkbox" id="autoSw" style="width:auto;margin:0"> 自动切换
-        </label>
-      </div>
-      <div class="row conn-btns" id="connBtns" style="margin-top:12px">
-        <button class="primary" id="btnSave">保存并连接</button>
-        <button class="ghost" id="btnTest">测试连接</button>
-        <button class="ghost" id="btnScan">扫码配置</button>
-        <button class="ghost" id="btnLan">重新探测网络</button>
-      </div>
-      <div class="note" id="connNote">扫码配置：扫码电脑端「帮帮豆包」显示的二维码，自动填入地址和令牌。也可手动填写。</div>
-      <div class="note" id="lanHint">自动切换开启时：连同一个 WiFi 会自动走局域网（更快、不耗流量），离开 WiFi 自动回落云主机，不用手动改地址。</div>
-    </section>
-
     <!-- 对话 -->
     <div id="tab-dialog">
       <section class="card au-glass">
@@ -316,13 +360,37 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
 
     <!-- 文件互传 -->
     <div id="tab-transfer" class="hidden">
+      <section class="card au-glass" id="devShareCard">
+        <h2><span class="bar"></span>设备之间互传</h2>
+        <div id="devGrid" class="dev-grid"><div class="empty">正在查找设备…</div></div>
+        <input type="file" id="devFiles" multiple style="display:none">
+        <div class="picked" id="devPicked"></div>
+        <div class="note" id="devSendHint">点设备图标选文件，可多选，选完自动发送。同一 WiFi 不限大小；云主机链路单文件限 1MB。</div>
+        <div class="path-box">
+          <span class="pico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg></span>
+          <div class="ptext">
+            <div class="plabel">发来的文件自动存到这里</div>
+            <div class="pval" id="recvPathVal">手机存储 / Download / helpdoubao /</div>
+          </div>
+          <button class="ghost" id="btnOpenRecv" type="button">打开</button>
+        </div>
+        <button class="ghost" id="btnRetryRecv" type="button" style="display:none;width:100%;margin-top:8px">重新接收失败的文件</button>
+      </section>
+      <!-- 自动接收已取代「我收到的文件」的功能区：DOM 保留供后台逻辑写入，界面隐藏 -->
+      <section class="card au-glass hidden" id="recvCard">
+        <h2><span class="bar"></span>我收到的文件</h2>
+        <div id="devInbox"><div class="empty">暂无待收文件 · 收到的会自动存到上面的目录</div></div>
+        <button class="primary" id="btnRefreshInbox" style="width:100%;margin-top:10px">刷新收件箱</button>
+        <div class="note">文件到达后<b>自动下载，下载成功才确认收件</b>；失败会自动重试，也可在「设备之间互传」卡片点「重新接收失败的文件」。</div>
+      </section>
       <section class="card au-glass">
         <h2><span class="bar"></span>电脑 → 手机（取文件）</h2>
-        <div class="note" style="margin-top:0">电脑端放进去的文件都在这里。点「下载」即可存到手机。</div>
+        <div class="note" style="margin-top:0">电脑端放进去的文件都在这里。点「下载」即存到 <b>手机存储/Download/helpdoubao/</b>。</div>
         <div id="transferList"><div class="empty">连接后显示文件</div></div>
         <button class="primary btn-with-icon" id="btnRefreshTransfer" style="margin-top:10px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/></svg>刷新电脑文件列表</button>
       </section>
-      <section class="card au-glass">
+      <!-- 「手机 → 电脑（上传）」已由设备互传取代：DOM 保留避免 JS 绑定报错，界面隐藏 -->
+      <section class="card au-glass hidden" id="uploadCard">
         <h2><span class="bar"></span>手机 → 电脑（上传）</h2>
         <div class="row" style="margin-bottom:10px">
           <label class="pick-btn" for="upFile" id="pickLabel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> 选择文件</label>
@@ -398,6 +466,55 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       <button data-tab="transfer" aria-label="互传"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg><span>互传</span></button>
       <button data-tab="result" aria-label="文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg><span>文件</span></button>
     </nav>
+  </div>
+</div>
+
+<!-- 连接设置浮层：整张卡片收进右上角「连接状态」按钮，只有点按钮才弹出；背景主界面不变动 -->
+<div id="connOverlay" class="conn-overlay hidden">
+  <div class="conn-mask" id="connMask"></div>
+  <div class="conn-sheet">
+    <button type="button" class="conn-x" id="btnConnClose" aria-label="收起连接设置">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <section class="card au-glass" id="connCard">
+      <h2><span class="bar"></span>连接设置</h2>
+      <div class="conn-summary" id="connSummary">
+        <span style="color:var(--ok);font-weight:600">● 已连接</span>
+        <span class="v" id="connSummaryUrl"></span>
+        <button class="edit" id="btnEditConn">更改</button>
+      </div>
+      <div id="connFields">
+        <label>桥接服务地址（带 http:// 或 https://）</label>
+        <input type="text" id="srv" placeholder="https://doubao.postrock.cc.cd">
+        <label>访问令牌 Token</label>
+        <input type="text" id="tok" placeholder="粘贴配对令牌">
+      </div>
+      <div class="row" id="linkRow" style="margin-top:10px;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">当前链路</span>
+        <span id="linkNow" style="font-size:13px;font-weight:600;flex:1;min-width:120px">—</span>
+        <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:13px;flex:0 0 auto;color:var(--muted)">
+          <input type="checkbox" id="autoSw" style="width:auto;margin:0"> 自动切换
+        </label>
+      </div>
+      <div class="row" id="devRow" style="margin-top:10px;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">我的设备</span>
+        <span id="myDevName" style="font-size:13px;font-weight:600;flex:1;min-width:90px">—</span>
+        <button class="ghost" id="btnRename" style="flex:0 0 auto;padding:6px 12px;font-size:12px">改名</button>
+        <span id="devCount" style="font-size:12px;color:var(--muted);flex:0 0 auto">—</span>
+      </div>
+      <div class="row hidden" id="devRenameRow" style="margin-top:8px;gap:8px">
+        <input type="text" id="devNameInput" placeholder="给这台手机起个名字" style="flex:1;min-width:120px">
+        <button class="primary" id="btnSaveDevName" style="flex:0 0 auto">保存</button>
+      </div>
+      <div class="row conn-btns" id="connBtns" style="margin-top:12px">
+        <button class="primary" id="btnSave">保存并连接</button>
+        <button class="ghost" id="btnTest">测试连接</button>
+        <button class="ghost" id="btnScan">扫码配置</button>
+        <button class="ghost" id="btnLan">重新探测网络</button>
+      </div>
+      <div class="note" id="connNote">扫码配置：扫码电脑端「帮帮豆包」显示的二维码，自动填入地址和令牌。也可手动填写。</div>
+      <div class="note" id="lanHint">自动切换开启时：连同一个 WiFi 会自动走局域网（更快、不耗流量），离开 WiFi 自动回落云主机，不用手动改地址。</div>
+    </section>
   </div>
 </div>
 
@@ -499,12 +616,32 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     return '云主机中转';
   }
 
+  // 右上角状态按钮：WiFi / 云朵双图标分别反映「局域网直连」「云主机中转」两条链路。
+  // on=正在走这条（亮绿实心）、ready=可用但未启用（淡白）、off=不可用（暗灰）、bad=有地址却连不上（红）。
+  function pillState(){
+    if(!connOk){
+      var bad=!!server;                       // 配过地址却没连上 = 异常；从没配过 = 未连接
+      return {wifi:bad?'bad':'off',cloud:bad?'bad':'off',text:bad?'连接失败':'未连接'};
+    }
+    if(linkKind==='lan') return {wifi:'on',cloud:(wanBase?'ready':'off'),text:'已连接'};
+    return {wifi:((onWifi()&&lanBase)?'ready':'off'),cloud:'on',text:'已连接'};
+  }
+  function renderConnPill(){
+    try{
+      var st=pillState(), w=$('icWifi'), cl=$('icCloud'), tx=$('connPillText');
+      if(w)w.setAttribute('class','pill-ic '+st.wifi);
+      if(cl)cl.setAttribute('class','pill-ic '+st.cloud);
+      if(tx)tx.textContent=st.text;
+    }catch(e){}
+  }
+
   function renderLink(){
     try{
       var el=$('linkNow');
       if(el){ el.textContent=linkLabel(); el.style.color=(linkKind==='lan')?'var(--ok)':''; }
       var cb=$('autoSw'); if(cb) cb.checked=!!autoSwitch;
     }catch(e){}
+    renderConnPill();      // 切链路时状态按钮的 WiFi / 云朵图标同步刷新
   }
 
   // 切链路：同时把候选地址记到对应的槽位，下次开机直接复用
@@ -585,22 +722,35 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     _autoTimer=setInterval(autoTick, 12000);
     setTimeout(autoTick, 1500);
   }
-  function setDot(on){var d=$('dot');d.className='dot '+(on?'on':'off');}
+  var connOk=false;
+  function setDot(on){connOk=!!on;var d=$('dot');d.className='dot '+(on?'on':'off');renderConnPill();}
   function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 
-  // 统一下载：APP 内走 Native.download（DownloadManager），浏览器预览走 <a download>
-  function downloadFile(dlUrl,name,subdir){
+  // 一起帮版：所有「发到手机」的文件统一落到这个固定目录（之前约定的 helpdoubao）
+  var RECV_DIR='helpdoubao';
+  var RECV_LABEL='手机存储/Download/helpdoubao/';
+  // 统一下载：APP 内走 Native.downloadTo（DownloadManager），浏览器预览走 <a download>
+  // quiet=true 用于批量自动接收，避免每个文件都弹一次 toast
+  // fileId 非空时走带完成回调的原生接口，返回 true 表示「下载结果会回调通知」。
+  // 关键：绝不能在这里或调用方立刻 ack —— 系统 DownloadManager 是异步发起 GET 的，
+  // 旧版下载入队后马上确认删文件，下载器只能拿到 404（通知栏「2 个任务下载失败」）。
+  function downloadFile(dlUrl,name,subdir,quiet,fileId){
     try{
+      if(fileId && window.Native && typeof Native.downloadToTracked==='function'){
+        Native.downloadToTracked(dlUrl,name,subdir||'',fileId);
+        if(!quiet)toast('已开始下载：'+name);return true;
+      }
       if(window.Native&&typeof Native.downloadTo==='function'){
         Native.downloadTo(dlUrl,name,subdir||'');
-        toast('已开始下载：'+name);return;
+        if(!quiet)toast('已开始下载：'+name);return false;
       }
       if(window.Native&&typeof Native.download==='function'){
-        Native.download(dlUrl,name);toast('已开始下载：'+name);return;
+        Native.download(dlUrl,name);if(!quiet)toast('已开始下载：'+name);return false;
       }
     }catch(e){}
     var a=document.createElement('a');a.href=dlUrl;a.download=name;
     document.body.appendChild(a);a.click();document.body.removeChild(a);
+    return false;
   }
 
   // 电脑端拖入窗口的文件 -> 自动静默下载到 Download/helpdoubao（无需点确认）
@@ -617,11 +767,11 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         if(autoSeen[key])return;
         autoSeen[key]=1;changed=true;
         var dl=url('/api/download?scope=auto&path='+encodeURIComponent(it.name));
-        Native.downloadTo(dl,it.name,'helpdoubao');
+        downloadFile(dl,it.name,RECV_DIR,true);
       });
       if(changed){
         try{localStorage.setItem('db_auto_seen',JSON.stringify(autoSeen));}catch(e){}
-        toast('已自动接收 '+items.length+' 个电脑文件 → Download/helpdoubao');
+        toast('已自动接收 '+items.length+' 个电脑文件 → '+RECV_LABEL);
       }
     }).catch(function(){});
   }
@@ -631,13 +781,32 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     autoTimer=setInterval(pollAuto,5000);
   }
 
-  // 连接设置：连上后收起为一行，点「更改」再展开
-  function collapseConn(on){
-    var c=$('connCard');
-    if(on){$('connSummaryUrl').textContent=base();c.classList.add('collapsed');}
-    else{c.classList.remove('collapsed');}
+  // 连接设置：整张卡片收进右上角「连接状态」按钮的浮层里。
+  // on=true → 收起浮层（连接成功后自动调用）；on=false → 打开浮层并展开完整设置。
+  function collapseConn(on){ on?closeConnPanel():openConnPanel(); }
+  function closeConnPanel(){
+    var ov=$('connOverlay'), c=$('connCard'), p=$('connPill');
+    if(ov)ov.classList.add('hidden');
+    if(c)c.classList.remove('collapsed');   // 下次点开直接是完整可编辑表单
+    if(p)p.classList.remove('open');
+    renderConnPill();
   }
-  $('btnEditConn').onclick=function(){collapseConn(false);};
+  function openConnPanel(){
+    var ov=$('connOverlay'), c=$('connCard'), p=$('connPill');
+    if(c)c.classList.remove('collapsed');
+    if(ov)ov.classList.remove('hidden');
+    if(p)p.classList.add('open');
+    renderLink();
+    renderConnPill();
+  }
+  // 强绑定：只有点右上角状态按钮（或浮层里的关闭/遮罩）才开合，连接变化不会自己弹出来
+  $('connPill').onclick=function(){
+    var ov=$('connOverlay');
+    collapseConn(!!(ov && !ov.classList.contains('hidden')));
+  };
+  $('connMask').onclick=function(){closeConnPanel();};
+  $('btnConnClose').onclick=function(){closeConnPanel();};
+  $('btnEditConn').onclick=function(){openConnPanel();};
 
   function api(path, opts){
     if(!server){toast('请先填写桥接服务地址');return Promise.reject(new Error('no server'));}
@@ -663,6 +832,22 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         return go(base());
       }
       throw err;
+    });
+  }
+
+  // 一起帮版：二进制 POST（设备互传专用）。云主机链路下 body 会经数据库 base64 中转，
+  // 所以调用方要把单文件限制在 1MB 以内；WiFi 直连则不受此限。
+  function apiBin(path, blob){
+    if(!server)return Promise.reject(new Error('no server'));
+    var u=base()+path+(path.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(token)+extraQuery();
+    return fetch(u,{method:'POST',
+      headers:{'X-Token':token,'Content-Type':'application/octet-stream'},
+      body:blob}).then(function(r){
+      return r.text().then(function(t){
+        var j;try{j=JSON.parse(t);}catch(e){throw new Error('HTTP '+r.status+' 非JSON响应');}
+        if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+        return j;
+      });
     });
   }
 
@@ -885,7 +1070,8 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       toast('连接成功');collapseConn(true);loadFiles();loadCmds();loadTransfer();startAutoPoll();loadConvList();
       if(autoSwitch && linkKind!=='lan') setTimeout(autoTick, 800);   // 连上云端后顺手看看能不能走 WiFi
     }).catch(function(e){
-      setDot(false);collapseConn(false);
+      // 连不上也不自动弹浮层：只把状态按钮标成「连接失败」，用户想改配置自己点开
+      setDot(false);
       var msg=(e&&e.message)||'未知错误';
       var hint=msg;
       if(msg.indexOf('Failed to fetch')>=0||msg.indexOf('NetworkError')>=0){
@@ -1065,7 +1251,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   function viewFile(rel){
     var ext=rel.split('.').pop().toLowerCase();
     var binary=['png','jpg','jpeg','gif','webp','pdf','apk','zip'].indexOf(ext)>=0;
-    if(binary){downloadFile(url('/api/download?scope='+scope+'&path='+encodeURIComponent(rel)),rel.split('/').pop(),'helpdoubao');return;}
+    if(binary){downloadFile(url('/api/download?scope='+scope+'&path='+encodeURIComponent(rel)),rel.split('/').pop(),RECV_DIR);return;}
     toast('读取中…');
     api('/api/file?scope='+scope+'&path='+encodeURIComponent(rel)).then(function(j){
       var overlay=document.createElement('div');
@@ -1235,6 +1421,326 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     }).catch(function(e){$('cmdList').innerHTML='<div class="empty">'+esc(e.message)+'</div>';});
   }
 
+  // ================= 一起帮版：设备身份 / 在线互传 =================
+  var DEV_RELAY_MAX=1024*1024;
+  var devId='',devName='',devList=[],devTarget='',devFiles=[];
+  var devTimer=null,devBusy=false,devInboxBusy=false,devInboxLast=-1,devSendBusy=false;
+  // 定向投递自动接收：按文件 id 去重，避免重复入队
+  var devAutoSeen={},devRetry={},devPending={};
+  try{devAutoSeen=JSON.parse(localStorage.getItem('db_dev_auto_seen')||'{}');}catch(e){devAutoSeen={};}
+  // v3.9 迁移：旧版可能在下载实际失败后仍把 id 记成「已收下」，升级后清一次，
+  // 让待收队列里残留的文件重新走一遍自动接收。
+  try{
+    if(localStorage.getItem('db_recv_fix_v39')!=='1'){
+      devAutoSeen={};localStorage.removeItem('db_dev_auto_seen');
+      localStorage.setItem('db_recv_fix_v39','1');
+    }
+  }catch(e){}
+  function devSaveSeen(){
+    try{
+      var all=Object.keys(devAutoSeen);
+      if(all.length>300)all.slice(0,all.length-300).forEach(function(k){delete devAutoSeen[k];});
+      // 只持久化「已有明确结果」的 id；还在下载中的不落盘，
+      // 否则 APP 中途被杀后这些文件会被当成已收下、永远不再重下。
+      var out={};
+      Object.keys(devAutoSeen).forEach(function(k){if(!devPending[k])out[k]=1;});
+      localStorage.setItem('db_dev_auto_seen',JSON.stringify(out));
+    }catch(e){}
+  }
+  // 看门狗：系统下载广播丢失 / APP 被杀后重启时，把卡住的待收项重新放出来
+  function devRecvWatchdog(fid){
+    if(!devPending[fid])return;   // 已收到完成回调
+    delete devPending[fid];
+    delete devAutoSeen[fid];
+    devRetry[fid]=(devRetry[fid]||0)+1;
+    devSaveSeen();
+    if(devRetry[fid]<3){toast('接收超时，正在重试');setTimeout(devPollInbox,1500);}
+    else showRecvRetry();
+  }
+  function showRecvRetry(){var b=$('btnRetryRecv');if(b)b.style.display='block';}
+  function hideRecvRetry(){var b=$('btnRetryRecv');if(b)b.style.display='none';}
+  function devAutoReceive(items){
+    if(!items.length||!isNative())return;   // 浏览器预览不自动下载，避免误触发
+    var started=0,untracked=0;
+    items.forEach(function(it){
+      if(!it||!it.id||devAutoSeen[it.id])return;
+      if((devRetry[it.id]||0)>=3)return;
+      var dl=url('/api/device/file?id='+encodeURIComponent(it.id)+
+        '&deviceId='+encodeURIComponent(devId));
+      var tracked=downloadFile(dl,it.name,RECV_DIR,true,it.id);
+      devAutoSeen[it.id]=1;
+      started++;
+      if(tracked){
+        devPending[it.id]=1;
+        (function(fid){setTimeout(function(){devRecvWatchdog(fid);},90000);})(it.id);
+      }else untracked++;
+    });
+    if(!started)return;
+    // 入队阶段刻意不写 localStorage：只有下载真正成功（或明确失败）才落盘。
+    if(untracked)showRecvRetry();   // 老壳子没有完成回调时，给一个手动重试入口
+    // 不再立刻 ack：由 onNativeDownloadComplete 在「系统下载器真正落盘成功」后确认。
+    // 老壳子没有回调能力时干脆不确认，文件留在服务端待收队列（24h 自动清理），
+    // 绝不会提前删文件导致系统下载器 404。
+    toast('正在接收 '+started+' 个文件 → '+RECV_LABEL);
+  }
+  // 原生 DownloadManager 完成回调：成功才确认收件，失败释放去重并自动重试。
+  window.onNativeDownloadComplete=function(fileId,ok,reason){
+    if(!fileId)return;
+    delete devPending[fileId];
+    if(ok){
+      try{delete devRetry[fileId];}catch(e){}
+      devSaveSeen();
+      api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:[fileId]}})
+        .then(function(){hideRecvRetry();setTimeout(devPollInbox,600);}).catch(function(){});
+      toast('已保存到 '+RECV_LABEL);
+      return;
+    }
+    devRetry[fileId]=(devRetry[fileId]||0)+1;
+    delete devAutoSeen[fileId];
+    devSaveSeen();
+    if(devRetry[fileId]<3){
+      toast('接收失败，正在自动重试（第 '+devRetry[fileId]+' 次）');
+      setTimeout(devPollInbox,2500);
+    }else{
+      showRecvRetry();
+      toast('接收失败，点「重新接收失败的文件」再试');
+    }
+  };
+
+  function guessModel(){
+    var ua=navigator.userAgent||'';
+    var m=ua.match(/;\s*([^;)]+?)\s+Build\//i);
+    if(m&&m[1]){
+      var v=String(m[1]).trim();
+      if(v.length>2&&v.length<30&&!/^(Android|Linux|wv|Mobile)/i.test(v))return v;
+    }
+    m=ua.match(/Android[^;)]*;\s*([^;)]+)\)/i);
+    if(m&&m[1])return String(m[1]).trim().slice(0,24);
+    return '安卓手机';
+  }
+  function devInitIdentity(){
+    try{devId=localStorage.getItem('db_device_id')||'';}catch(e){}
+    if(!devId){
+      devId='d'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+      try{localStorage.setItem('db_device_id',devId);}catch(e){}
+    }
+    try{devName=localStorage.getItem('db_device_name')||'';}catch(e){}
+    if(!devName){
+      devName=guessModel();
+      try{localStorage.setItem('db_device_name',devName);}catch(e){}
+    }
+    var el=$('myDevName');if(el)el.textContent=devName;
+    var inp=$('devNameInput');if(inp)inp.value=devName;
+  }
+  function devTargetName(){
+    if(devTarget==='all')return '全部设备';
+    if(devTarget==='pc')return '这台电脑';
+    for(var i=0;i<devList.length;i++)if(devList[i].id===devTarget)return devList[i].name||'未命名';
+    return '';
+  }
+  function devTileSvg(isPc){
+    return isPc
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M10.5 5.5h3"/><circle cx="12" cy="18" r=".8" fill="currentColor" stroke="none"/></svg>';
+  }
+  function updateDevSendBtn(){
+    var el=$('devSendHint');
+    if(el&&!devSendBusy){
+      el.textContent=devTarget
+        ? '已选「'+devTargetName()+'」· 选好文件会自动发送'
+        : '点设备图标选文件（可多选），选完自动发送。云主机链路单文件限 1MB。';
+    }
+  }
+  function renderDevList(){
+    var box=$('devGrid');if(!box)return;
+    var targets=[];
+    for(var i=0;i<devList.length;i++)if(devList[i].id!==devId)
+      targets.push({id:devList[i].id,name:devList[i].name||'未命名',pc:false});
+    targets.push({id:'pc',name:'这台电脑',pc:true});   // 电脑端收件目录由电脑版指定
+    var alive=false;
+    for(var k=0;k<targets.length;k++)if(targets[k].id===devTarget)alive=true;
+    if(!alive)devTarget='';
+    var html='';
+    for(var j=0;j<targets.length;j++){
+      var t=targets[j];
+      html+='<button type="button" class="dev-tile" data-dev="'+esc(t.id)+'">'+
+        '<span class="dev-dot"></span>'+
+        '<span class="dev-ico">'+devTileSvg(t.pc)+'</span>'+
+        '<span class="dev-name">'+esc(t.name)+'</span></button>';
+    }
+    box.innerHTML=html;
+    box.querySelectorAll('[data-dev]').forEach(function(b){
+      b.onclick=function(){
+        if(!server){toast('请先连接服务');return;}
+        if(devSendBusy){toast('正在发送，请稍候');return;}
+        devTarget=b.getAttribute('data-dev');
+        try{$('devFiles').value='';}catch(e){}
+        updateDevSendBtn();
+        $('devFiles').click();          // 点图标直接打开本机文件管理器
+      };
+    });
+    updateDevSendBtn();
+  }
+  function devHello(){
+    if(!server||devBusy)return;
+    devBusy=true;
+    api('/api/device/hello',{method:'POST',body:{id:devId,name:devName,platform:'android',via:linkKind}})
+      .then(function(j){
+        devBusy=false;
+        devList=j.devices||[];
+        renderDevList();
+        var cnt=$('devCount');if(cnt)cnt.textContent=devList.length+' 台设备在线';
+        devPollInbox();
+      }).catch(function(){
+        devBusy=false;
+        var cnt=$('devCount');if(cnt)cnt.textContent='设备列表不可用';
+      });
+  }
+  function devPollInbox(){
+    if(!server||devInboxBusy)return;
+    devInboxBusy=true;
+    api('/api/device/inbox?deviceId='+encodeURIComponent(devId)).then(function(j){
+      devInboxBusy=false;
+      var items=j.items||[];
+      if(devInboxLast>=0&&items.length>devInboxLast&&!isNative())
+        toast('收到 '+(items.length-devInboxLast)+' 个新文件');
+      devInboxLast=items.length;
+      devAutoReceive(items);          // 自动下载；下载成功后才确认收件，无需点「收下」
+      renderDevInbox(items);
+    }).catch(function(){devInboxBusy=false;});
+  }
+  function renderDevInbox(items){
+    var box=$('devInbox');if(!box)return;
+    if(!items.length){box.innerHTML='<div class="empty">暂无待收文件 · 收到的会自动存到上面的目录</div>';return;}
+    var html='';
+    items.forEach(function(it){
+      var size=it.size>1048576?(it.size/1048576).toFixed(1)+'MB':(it.size/1024).toFixed(0)+'KB';
+      html+='<div class="file-item"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></div>'+
+        '<div class="meta"><div class="name">'+esc(it.name)+'</div><div class="size">'+size+' · 来自 '+esc(it.fromName||'未知设备')+'</div></div>'+
+        '<button class="ghost act" data-rec="'+esc(it.id)+'" data-name="'+esc(it.name)+'">收下</button></div>';
+    });
+    box.innerHTML=html;
+    box.querySelectorAll('[data-rec]').forEach(function(b){
+      b.onclick=function(){
+        var id=b.getAttribute('data-rec'),nm=b.getAttribute('data-name');
+        devAutoSeen[id]=1;
+        devPending[id]=1;
+        (function(fid){setTimeout(function(){devRecvWatchdog(fid);},90000);})(id);
+        // 手动兜底也走完成回调：下载成功才确认收件，不再提前删文件
+        downloadFile(url('/api/device/file?id='+encodeURIComponent(id)+'&deviceId='+encodeURIComponent(devId)),nm,RECV_DIR,false,id);
+      };
+    });
+  }
+  function devStart(){
+    devInitIdentity();
+    var period=0;
+    function loop(){
+      var p=isLanAddr(base())?10000:20000;   // 云主机链路降频，避免频繁写数据库
+      if(p!==period){
+        period=p;
+        if(devTimer)clearInterval(devTimer);
+        devTimer=setInterval(loop,period);
+      }
+      devHello();
+    }
+    loop();
+  }
+  $('btnRename').onclick=function(){
+    $('devRenameRow').classList.remove('hidden');
+    $('devNameInput').value=devName;
+    try{$('devNameInput').focus();}catch(e){}
+  };
+  $('btnSaveDevName').onclick=function(){
+    var v=($('devNameInput').value||'').trim().slice(0,24);
+    if(!v){toast('名字不能为空');return;}
+    devName=v;
+    try{localStorage.setItem('db_device_name',v);}catch(e){}
+    $('myDevName').textContent=v;
+    $('devRenameRow').classList.add('hidden');
+    toast('设备名已改为 '+v);
+    devHello();
+  };
+  $('devFiles').onchange=function(){
+    var fs=this.files||[];
+    devFiles=[];
+    for(var i=0;i<fs.length;i++)devFiles.push(fs[i]);
+    if(!devFiles.length){$('devPicked').textContent='';updateDevSendBtn();return;}
+    var total=0,names=[];
+    devFiles.forEach(function(f){total+=f.size;if(names.length<3)names.push(f.name);});
+    $('devPicked').textContent='已选 '+devFiles.length+' 个（'+(total/1024).toFixed(0)+'KB）：'+names.join('、')+(devFiles.length>3?'…':'');
+    if(devTarget)devSendFiles();      // 选完文件即自动发送，不用再点按钮
+    else toast('请先点设备图标');
+  };
+  function devSendFiles(){
+    if(!server){toast('请先连接');return;}
+    if(!devTarget){toast('请先选择目标设备');return;}
+    if(!devFiles.length){toast('请先选择文件');return;}
+    if(devSendBusy)return;
+    if(!isLanAddr(base())){
+      var big=null;
+      for(var i=0;i<devFiles.length;i++)if(devFiles[i].size>DEV_RELAY_MAX){big=devFiles[i].name;break;}
+      if(big){
+        toast('云主机链路单文件不能超过 1MB：'+big);
+        $('devSendHint').textContent='大文件请连同一个 WiFi 再发（WiFi 直连不限大小）。';
+        return;
+      }
+    }
+    var hint=$('devSendHint'),done=0,fail=[],list=devFiles.slice(0);
+    var target=devTarget,tname=devTargetName();
+    devSendBusy=true;
+    var tiles=document.querySelectorAll('.dev-tile');
+    for(var t=0;t<tiles.length;t++)if(tiles[t].getAttribute('data-dev')===target)tiles[t].classList.add('sending');
+    hint.textContent='正在发送 0/'+list.length+' 给「'+tname+'」…';
+    function next(i){
+      if(i>=list.length){
+        devSendBusy=false;
+        for(var t2=0;t2<tiles.length;t2++)tiles[t2].classList.remove('sending');
+        hint.textContent='已发送 '+done+'/'+list.length+' 个文件给「'+tname+'」'+(fail.length?'（失败：'+fail[0]+'）':'');
+        toast(done?'发送完成':'发送失败');
+        devFiles=[];
+        try{$('devFiles').value='';}catch(e){}
+        $('devPicked').textContent='';
+        devHello();
+        return;
+      }
+      var f=list[i];
+      var q='/api/device/send?to='+encodeURIComponent(target)+
+        '&name='+encodeURIComponent(f.name)+
+        '&from='+encodeURIComponent(devId)+'&fromName='+encodeURIComponent(devName);
+      apiBin(q,f).then(function(j){
+        if(!j.sent)throw new Error(j.hint||'目标设备不在线');
+        done++;
+      }).catch(function(e){fail.push(f.name+':'+(e&&e.message||e));})
+        .then(function(){hint.textContent='正在发送 '+(i+1)+'/'+list.length+'…';next(i+1);});
+    }
+    next(0);
+  }
+  $('btnRefreshInbox').onclick=devPollInbox;
+  // 自动接收连续失败后的手动入口（「我收到的文件」卡片已隐藏，入口放在互传卡片）
+  (function(){var b=$('btnRetryRecv');if(!b)return;
+    b.onclick=function(){
+      devAutoSeen={};devRetry={};devPending={};devSaveSeen();hideRecvRetry();
+      devPollInbox();toast('正在重新接收…');
+    };
+  })();
+  // 一键打开接收目录：跳到系统「下载」，里面就是 helpdoubao 文件夹
+  $('btnOpenRecv').onclick=function(){
+    var opened=false;
+    try{
+      if(window.Native&&typeof Native.openRecvFolder==='function'){
+        Native.openRecvFolder();opened=true;
+      }
+    }catch(e){}
+    if(!opened)toast('文件在：'+RECV_LABEL);
+  };
+  // 把手机上的真实绝对路径写出来，方便用文件管理器直接定位
+  try{
+    if(window.Native&&typeof Native.getRecvPath==='function'){
+      var rp=Native.getRecvPath();
+      if(rp&&rp.length>4)$('recvPathVal').textContent=rp;
+    }
+  }catch(e){}
+
   // ---- tab ----
   // ---- 文件互传 ----
   function loadTransfer(){
@@ -1254,7 +1760,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       $('transferList').querySelectorAll('[data-dl]').forEach(function(b){
         b.onclick=function(){
           var nm=b.getAttribute('data-dl');
-          downloadFile(url('/api/download?scope=transfer&path='+encodeURIComponent(nm)),nm,'helpdoubao');
+          downloadFile(url('/api/download?scope=transfer&path='+encodeURIComponent(nm)),nm,RECV_DIR);
         };
       });
     }).catch(function(e){$('transferList').innerHTML='<div class="empty">'+esc(e.message)+'</div>';});
@@ -1287,12 +1793,53 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       ['dialog','result','shot','cmd','transfer'].forEach(function(t){$('tab-'+t).classList.add('hidden');});
       var tb=b.getAttribute('data-tab');
       $('tab-'+tb).classList.remove('hidden');
-      if(tb==='transfer')loadTransfer();
+      if(tb==='transfer'){loadTransfer();devPollInbox();}
       if(tb==='dialog')loadConvList();
     };
   });
 
+  // ---- 一起帮版：所有卡片右上角收起按钮 ----
+  // 默认全部折叠；只有「设备之间互传」保持展开。
+  // 「连接设置」已收进右上角「连接状态」按钮的浮层，不参与卡片折叠。
+  // 用户手动展开过的卡片会记住（localStorage 值为 '0'），其余一律折到只剩标题。
+  var CARD_KEEP_OPEN={devShareCard:1};
+  function initCardFolds(){
+    var cards=document.querySelectorAll('.card');
+    for(var i=0;i<cards.length;i++)(function(card,idx){
+      if(card.classList.contains('hidden'))return;   // 已停用的功能卡不参与
+      if(card.id==='connCard')return;               // 已收进右上角状态按钮
+      var h2=null;
+      for(var k=0;k<card.children.length;k++){
+        if(card.children[k].tagName==='H2'){h2=card.children[k];break;}
+      }
+      if(!h2)return;
+      var btn=document.createElement('button');
+      btn.type='button';btn.className='card-fold';
+      btn.setAttribute('aria-label','收起卡片');
+      btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+      card.insertBefore(btn,h2.nextSibling);
+      var key='db_card_fold_'+(card.id||idx);
+      function folded(){return card.classList.contains('folded');}
+      if(!CARD_KEEP_OPEN[card.id]){
+        var opened=false;
+        try{opened=(localStorage.getItem(key)==='0');}catch(e){}
+        if(!opened)card.classList.add('folded');
+      }
+      btn.onclick=function(e){
+        e.stopPropagation();
+        var on=!folded();
+        card.classList.toggle('folded',on);
+        btn.setAttribute('aria-label',on?'展开卡片':'收起卡片');
+        try{localStorage.setItem(key,on?'1':'0');}catch(e2){}
+      };
+      btn.setAttribute('aria-label',folded()?'展开卡片':'收起卡片');
+    })(cards[i],i);
+  }
+  initCardFolds();
+  renderLink();          // 初始化状态按钮的 WiFi / 云朵图标与当前链路文字
+
   if(server)testConn();
+  devStart();          // 一起帮版：注册设备 + 心跳 + 收件箱轮询
 })();
 </script>
 </body>

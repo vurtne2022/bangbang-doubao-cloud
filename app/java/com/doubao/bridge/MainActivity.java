@@ -2,10 +2,13 @@ package com.doubao.bridge;
 
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,6 +27,9 @@ import android.webkit.WebViewClient;
 import android.util.Log;
 import android.widget.Toast;
 
+import java.io.File;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * 帮帮豆包 —— WebView 壳
  * 页面为 assets/index.html，通过 JS 接口处理文件下载（桥接服务的 /api/download）。
@@ -35,6 +41,9 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 1001;
     private static final int REQ_FILE = 1002;
     private ValueCallback<Uri[]> filePathCallback = null;
+    // downloadId -> 待收文件 id。下载完成后回调网页，由网页确认收件（避免提前删文件）。
+    private final ConcurrentHashMap<Long, String> dlFileIds = new ConcurrentHashMap<>();
+    private BroadcastReceiver dlReceiver = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -112,6 +121,7 @@ public class MainActivity extends Activity {
 
         // JS 接口：把下载交给系统 DownloadManager
         web.addJavascriptInterface(new JsApi(), "Native");
+        registerDownloadReceiver();
 
         // 兜底：普通链接下载也走 DownloadManager
         web.setDownloadListener(new DownloadListener() {
@@ -134,28 +144,143 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void downloadTo(String url, String name, String subdir) {
-            doDownload(url, name, subdir);
+            doDownload(url, name, subdir, null);
+        }
+
+        /** 带待收文件 id 的下载：完成后回调网页，由网页确认收件。 */
+        @JavascriptInterface
+        public void downloadToTracked(String url, String name, String subdir, String fileId) {
+            doDownload(url, name, subdir, fileId);
+        }
+
+        /** 打开系统「下载」页面，里面就是 helpdoubao 接收文件夹。 */
+        @JavascriptInterface
+        public void openRecvFolder() {
+            try {
+                Intent it = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it);
+            } catch (Exception e) {
+                Log.e("DBBRIDGE", "open downloads failed: " + e.getMessage());
+                Toast.makeText(MainActivity.this,
+                        "请打开「文件管理 → 下载 → helpdoubao」", Toast.LENGTH_LONG).show();
+            }
+        }
+
+        /** 返回接收目录在手机上的真实绝对路径，供界面显示。 */
+        @JavascriptInterface
+        public String getRecvPath() {
+            try {
+                return Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS).getAbsolutePath() + "/helpdoubao/";
+            } catch (Exception e) {
+                return "Download/helpdoubao/";
+            }
+        }
+    }
+
+    /** 生成 JS 字符串字面量，避免文件 id / 失败原因里的引号破坏回调。 */
+    private static String jsStr(String s) {
+        if (s == null) return "null";
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r") + "\"";
+    }
+
+    /** 系统下载完成后回调网页：只有真正落盘成功才确认收件。 */
+    private void registerDownloadReceiver() {
+        dlReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ctx, Intent intent) {
+                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                if (id < 0) return;
+                final String fileId = dlFileIds.remove(id);
+                if (fileId == null) return;
+                boolean ok = false;
+                String reason = "";
+                try {
+                    DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+                    Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+                    if (c != null) {
+                        if (c.moveToFirst()) {
+                            int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                            ok = (st == DownloadManager.STATUS_SUCCESSFUL);
+                            if (!ok) {
+                                int ri = c.getColumnIndex(DownloadManager.COLUMN_REASON);
+                                reason = ri >= 0 ? String.valueOf(c.getInt(ri)) : ("status=" + st);
+                            }
+                        }
+                        c.close();
+                    }
+                } catch (Throwable t) {
+                    reason = "query:" + t.getMessage();
+                }
+                final boolean okay = ok;
+                final String why = reason;
+                web.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            web.evaluateJavascript(
+                                    "window.onNativeDownloadComplete&&window.onNativeDownloadComplete("
+                                            + jsStr(fileId) + "," + (okay ? "true" : "false") + ","
+                                            + jsStr(why) + ")", null);
+                        } catch (Throwable t) {
+                            Log.e("DBBRIDGE", "download callback failed: " + t.getMessage());
+                        }
+                    }
+                });
+            }
+        };
+        IntentFilter f = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(dlReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(dlReceiver, f);
         }
     }
 
     private void doDownload(String url, String name, String subdir) {
+        doDownload(url, name, subdir, null);
+    }
+
+    private void doDownload(String url, String name, String subdir, String fileId) {
         try {
             String fn = (name == null || name.trim().isEmpty())
                     ? URLUtil.guessFileName(url, null, null) : name;
             // 去掉路径分隔符，只保留文件名，防止子目录穿越
             fn = fn.replace("/", "_").replace("\\", "_");
-            String rel = (subdir == null || subdir.trim().isEmpty())
-                    ? fn : (subdir.replace("/", "_").replace("\\", "_") + "/" + fn);
+            String dirRel = (subdir == null || subdir.trim().isEmpty())
+                    ? "" : subdir.replace("/", "_").replace("\\", "_");
+            // 同名文件自动加序号：一次收两个同名文件也不能互相覆盖 / 互相判定失败
+            try {
+                File pub = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File dir = dirRel.isEmpty() ? pub : new File(pub, dirRel);
+                File target = new File(dir, fn);
+                int n = 2;
+                while (target.exists() && n < 100) {
+                    String stem = fn, dot = "";
+                    int p = fn.lastIndexOf('.');
+                    if (p > 0 && p >= fn.length() - 7) { stem = fn.substring(0, p); dot = fn.substring(p); }
+                    target = new File(dir, stem + "-" + n + dot);
+                    n++;
+                }
+                fn = target.getName();
+            } catch (Throwable t) { }
+            String rel = dirRel.isEmpty() ? fn : (dirRel + "/" + fn);
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
             req.setTitle(fn);
-            req.setDescription("帮帮豆包 · " + fn);
+            // 通知栏里直接写明落地目录，避免「发完找不到存哪了」
+            req.setDescription("帮帮豆包 · 保存到 Download/helpdoubao/ · " + fn);
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, rel);
             // 允许移动网络下载（局域网/公网都可能走数据网络）
             req.setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI |
                     DownloadManager.Request.NETWORK_MOBILE);
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            dm.enqueue(req);
+            long dlId = dm.enqueue(req);
+            if (fileId != null && !fileId.isEmpty() && dlId >= 0) {
+                dlFileIds.put(dlId, fileId);
+            }
         } catch (Exception e) {
             Log.e("DBBRIDGE", "download failed: " + e.getMessage());
         }
@@ -210,6 +335,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (dlReceiver != null) {
+            try { unregisterReceiver(dlReceiver); } catch (Throwable t) { }
+            dlReceiver = null;
+        }
         if (web != null) {
             web.destroy();
             web = null;
