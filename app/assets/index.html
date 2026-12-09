@@ -234,9 +234,12 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   background:rgba(255,255,255,.62);color:var(--muted);border:1px solid rgba(22,42,86,.12);
   box-shadow:none;font-size:13px;line-height:1}
 .card-fold svg{width:15px;height:15px;transition:transform .18s}
+/* 一起帮版 v3.7：折叠更彻底 —— 只剩一行标题，卡片压到最矮 */
 .card.folded>*:not(h2):not(.card-fold){display:none!important}
-.card.folded{padding-bottom:13px}
-.card.folded h2{margin-bottom:0;padding-right:34px}
+.card.folded{padding-top:10px;padding-bottom:10px}
+.card.folded h2{margin:0;padding-right:34px;font-size:14px;line-height:22px}
+.card.folded h2 .bar{height:14px}
+.card.folded .card-fold{top:9px}
 .card.folded .card-fold svg{transform:rotate(180deg)}
 /* ---- 设备互传：图标网格（点图标即选文件） ---- */
 .dev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(94px,1fr));gap:10px;margin-top:12px}
@@ -368,22 +371,22 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     <div id="tab-transfer" class="hidden">
       <section class="card au-glass" id="devShareCard">
         <h2><span class="bar"></span>设备之间互传</h2>
-        <div class="note" style="margin-top:0">点设备图标 → 选文件（可多选）→ 自动发送。对方手机<b>自动存到「手机存储/Download/helpdoubao/」</b>，电脑存到电脑版设定的接收文件夹。</div>
         <div id="devGrid" class="dev-grid"><div class="empty">正在查找设备…</div></div>
         <input type="file" id="devFiles" multiple style="display:none">
         <div class="picked" id="devPicked"></div>
-        <div class="note" id="devSendHint">点上面的设备图标选文件，可多选，选完自动发送。同一 WiFi 不限大小；云主机链路单文件限 1MB。</div>
-      </section>
-      <section class="card au-glass">
-        <h2><span class="bar"></span>我收到的文件</h2>
+        <div class="note" id="devSendHint">点设备图标选文件，可多选，选完自动发送。同一 WiFi 不限大小；云主机链路单文件限 1MB。</div>
         <div class="path-box">
           <span class="pico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg></span>
           <div class="ptext">
-            <div class="plabel">电脑 / 其他手机发来的文件，自动保存到这里</div>
+            <div class="plabel">发来的文件自动存到这里</div>
             <div class="pval" id="recvPathVal">手机存储 / Download / helpdoubao /</div>
           </div>
           <button class="ghost" id="btnOpenRecv" type="button">打开</button>
         </div>
+      </section>
+      <!-- 自动接收已取代「我收到的文件」的功能区：DOM 保留供后台逻辑写入，界面隐藏 -->
+      <section class="card au-glass hidden" id="recvCard">
+        <h2><span class="bar"></span>我收到的文件</h2>
         <div id="devInbox"><div class="empty">暂无待收文件 · 收到的会自动存到上面的目录</div></div>
         <button class="primary" id="btnRefreshInbox" style="width:100%;margin-top:10px">刷新收件箱</button>
         <div class="note">文件到达后<b>自动下载，无需点「收下」</b>，下载完成会在通知栏提示。若自动下载失败，可点「收下」重试。</div>
@@ -394,7 +397,8 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         <div id="transferList"><div class="empty">连接后显示文件</div></div>
         <button class="primary btn-with-icon" id="btnRefreshTransfer" style="margin-top:10px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/></svg>刷新电脑文件列表</button>
       </section>
-      <section class="card au-glass">
+      <!-- 「手机 → 电脑（上传）」已由设备互传取代：DOM 保留避免 JS 绑定报错，界面隐藏 -->
+      <section class="card au-glass hidden" id="uploadCard">
         <h2><span class="bar"></span>手机 → 电脑（上传）</h2>
         <div class="row" style="margin-bottom:10px">
           <label class="pick-btn" for="upFile" id="pickLabel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> 选择文件</label>
@@ -1401,7 +1405,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     if(el&&!devSendBusy){
       el.textContent=devTarget
         ? '已选「'+devTargetName()+'」· 选好文件会自动发送'
-        : '点上面的设备图标选文件，可多选，选完自动发送。同一 WiFi 不限大小；云主机链路单文件限 1MB。';
+        : '点设备图标选文件（可多选），选完自动发送。云主机链路单文件限 1MB。';
     }
   }
   function renderDevList(){
@@ -1643,10 +1647,14 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     };
   });
 
-  // ---- 一起帮版：所有卡片右上角收起按钮 ----
+  // ---- 一起帮版 v3.7：所有卡片右上角收起按钮 ----
+  // 默认全部折叠；「设备之间互传」「连接设置」是例外，保持展开可直接操作。
+  // 用户手动展开过的卡片会记住（localStorage 值为 '0'），其余一律折到只剩标题。
+  var CARD_KEEP_OPEN={devShareCard:1,connCard:1};
   function initCardFolds(){
     var cards=document.querySelectorAll('.card');
     for(var i=0;i<cards.length;i++)(function(card,idx){
+      if(card.classList.contains('hidden'))return;   // 已停用的功能卡不参与
       var h2=null;
       for(var k=0;k<card.children.length;k++){
         if(card.children[k].tagName==='H2'){h2=card.children[k];break;}
@@ -1660,7 +1668,11 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       var isConn=(card.id==='connCard');
       var key='db_card_fold_'+(card.id||idx);
       function folded(){return isConn?card.classList.contains('collapsed'):card.classList.contains('folded');}
-      if(!isConn){try{if(localStorage.getItem(key)==='1')card.classList.add('folded');}catch(e){}}
+      if(!isConn&&!CARD_KEEP_OPEN[card.id]){
+        var opened=false;
+        try{opened=(localStorage.getItem(key)==='0');}catch(e){}
+        if(!opened)card.classList.add('folded');
+      }
       btn.onclick=function(e){
         e.stopPropagation();
         var on=!folded();
@@ -1669,6 +1681,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         btn.setAttribute('aria-label',on?'展开卡片':'收起卡片');
         try{localStorage.setItem(key,on?'1':'0');}catch(e2){}
       };
+      btn.setAttribute('aria-label',folded()?'展开卡片':'收起卡片');
     })(cards[i],i);
   }
   initCardFolds();
