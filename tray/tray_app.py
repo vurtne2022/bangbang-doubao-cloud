@@ -187,18 +187,63 @@ _PILL_STYLES = {
 }
 
 
+_PILL_CACHE = {}
+
+
 def pill_image(w, h, text, style='glass', hover=False):
+    """胶囊按钮：圆角 0.30h（不再是整条胶囊）+ 纵向微渐变 + 顶部高光 + 柔化投影。
+
+    字号跟随按钮高度联动（以前固定 15px，按钮一放大就显得「扁、字小」）。
+    h 传进来时已经过 _px()，而 _font() 内部还会再乘一次 _UI_SCALE，所以先除回去。
+    结果按 (w,h,文字,样式,悬停) 缓存：每次重绘要画 10 张，重算一次约 1 秒，缩放会卡。
+    """
+    key = (w, h, text, style, hover)
+    hit = _PILL_CACHE.get(key)
+    if hit is not None:
+        return hit
     base, fg, hover_fill = _PILL_STYLES.get(style, _PILL_STYLES['glass'])
     fill = hover_fill if hover else base
-    def paint(d, s):
-        _rrect(d, [0, _px(4), w - 1, h + _px(4)], h // 2, s, fill=(16, 36, 86, 34))
-        _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
-               fill=fill + (255,), outline=(255, 255, 255, 210), width=s)
-        f = _font(15, True, s)
-        box = d.textbbox((0, 0), text, font=f)
-        tw, th = box[2] - box[0], box[3] - box[1]
-        d.text(((w * s - tw) / 2, (h * s - th) / 2 - box[1]), text, font=f, fill=fg + (255,))
-    return _aa(w, h + _px(8), paint)
+    r = int(round(h * 0.30))
+    fpx = max(11, int(round(h / max(0.01, _UI_SCALE) * 0.29)))
+    s = 2                       # 按钮单独用 2x 超采样：视觉与 3x 几乎无差，耗时减半
+    W, HH = max(1, w * s), max(1, (h + _px(10)) * s)
+    img = Image.new('RGBA', (W, HH), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    # 投影：三层递进代替高斯模糊（视觉接近，速度快一个数量级）
+    for i, (off, alpha) in enumerate(((3, 24), (2, 19), (1, 14))):
+        d.rounded_rectangle([off * s, (_px(4) + off) * s, (w - off) * s, (h + _px(4) + off) * s],
+                            radius=r * s, fill=(14, 32, 78, alpha))
+    # 本体纵向渐变 + 顶部高光一次性算进 1px 竖条（省掉整幅 composite，快很多）
+    dark = sum(fill) / 3.0 < 210
+    top = (247, 251, 255) if not dark else tuple(min(255, c + 30) for c in fill)
+    bot = (221, 232, 250) if not dark else tuple(max(0, c - 18) for c in fill)
+    gh = max(1, int(h * s * 0.48))
+    strip = Image.new('RGBA', (1, h * s))
+    sp = strip.load()
+    for y in range(h * s):
+        t = y / float(max(1, h * s - 1))
+        c = [top[i] + (bot[i] - top[i]) * t for i in range(3)]
+        if y < gh:
+            a = (60 * (1 - y / float(gh))) / 255.0
+            c = [c[i] * (1 - a) + 255 * a for i in range(3)]
+        sp[0, y] = (int(c[0]), int(c[1]), int(c[2]), 255)
+    body = strip.resize((W, h * s), Image.Resampling.BILINEAR)
+    mask = Image.new('L', (W, h * s), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W - 1, h * s - 1], radius=r * s, fill=255)
+    img.paste(body, (0, 0), mask)
+    # 描边
+    d.rounded_rectangle([0, 0, (w - 1) * s, (h - 1) * s], radius=r * s,
+                        outline=(255, 255, 255, 228), width=max(1, s))
+    f = _font(fpx, True, s)
+    box = d.textbbox((0, 0), text, font=f)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    d.text(((w * s - tw) / 2 - box[0], (h * s - th) / 2 - box[1]), text, font=f, fill=fg + (255,))
+    # s 是整数倍，BOX（面积平均）比 LANCZOS 快 2.5 倍且不会振铃
+    ph = ImageTk.PhotoImage(img.resize((w, h + _px(10)), Image.Resampling.BOX))
+    if len(_PILL_CACHE) > 60:      # 尺寸变来变去时别无限堆
+        _PILL_CACHE.clear()
+    _PILL_CACHE[key] = ph
+    return ph
 
 
 def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
@@ -212,8 +257,8 @@ def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
                outline=(255, 255, 255, 240), width=s)
         cx = w / 2.0
         blue = (47, 102, 230, 255)
-        iw = min(w * 0.42, h * 0.50)        # 图标宽度随卡片等比放大
-        top = h * 0.13
+        iw = min(w * 0.42, h * 0.44)        # 图标宽度随卡片等比放大（略收，给名字留位）
+        top = h * 0.11
         lw = max(1, int(round(2 * k * s)))
         if is_pc:
             bw, bh = iw, iw * 0.72
@@ -226,7 +271,7 @@ def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
                     (cx + bw * 0.34) * s, (top + bh + iw * 0.13) * s],
                    fill=blue, width=lw)
         else:
-            pw, ph = iw * 0.62, iw * 1.25
+            pw, ph = iw * 0.62, iw * 1.08
             d.rounded_rectangle([(cx - pw / 2) * s, top * s,
                                  (cx + pw / 2) * s, (top + ph) * s],
                                 radius=_px(4) * k * s, outline=blue, width=lw)
@@ -242,7 +287,7 @@ def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
         f = _font(max(9, min(20, int(11 * k))), True, s)
         label = name if len(name) <= 7 else name[:6] + '…'
         bb = d.textbbox((0, 0), label, font=f)
-        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], (h * 0.70) * s),
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], (h * 0.735) * s),
                label, font=f, fill=(19, 33, 61, 255))
     return _aa(w, h + _px(8) * k, paint)
 
@@ -1245,13 +1290,15 @@ class App:
                                          image=bar, anchor='nw')
         self._draw_device_grid(c, ox, oy, keep)
 
-        btn_y = _px(486)
+        # 按钮区比例（v4.0）：主按钮 58 高、次按钮 56 高，圆角 0.30h，
+        # 行/列间距统一 12，主→次 16，底部留白 70（原来是 46 高、整条胶囊、底留 102）
+        btn_y = _px(480)
 
         main_label = '■  一键停止服务' if not self._service_paused else '一键开启服务'
-        self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(46),
+        self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(58),
                          main_label, self.toggle_services,
                          'navy' if not self._service_paused else 'green')
-        gy = btn_y + _px(58)
+        gy = btn_y + _px(74)
         auto_on = is_autostart_enabled()
         # 一起帮版：去掉「复制配对信息」「显示配对说明」，剩下 4 个重排为 2×2
         # （配对只靠右上角状态按钮展开的二维码）
@@ -1265,8 +1312,8 @@ class App:
         for i, (label, cmd, style) in enumerate(items):
             col, row = i % 2, i // 2
             x = ox + _px(16) + col * _px(225)
-            y = oy + gy + row * _px(56)
-            self._add_button(x, y, _px(213), _px(46), label, cmd, style)
+            y = oy + gy + row * _px(68)
+            self._add_button(x, y, _px(213), _px(56), label, cmd, style)
 
         # 整屏重绘（缩放/设备变化/一键开关）时按当前开关把浮层补回上层；
         # 但连接状态变化走 _refresh_status → 只换状态按钮那张图，不触发这里。
