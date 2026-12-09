@@ -636,12 +636,21 @@ def qr_overlay_card(w, h, qr_src, title, lines, foot):
         img.resize((max(1, w), max(1, h)), Image.Resampling.LANCZOS))
 
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                       # doubao-bridge 根目录
-ICON = os.path.join(HERE, 'icon.ico')
-ICON_PNG = os.path.join(HERE, 'icon.png')
-LOGO_PNG = os.path.join(ROOT, 'brand', 'logo_mark.png')   # 界面左上角品牌标记用的高清图
-QR_PNG = os.path.join(HERE, '_pair_qr.png')
+# 路径分两类，打包成单文件 exe 后两者不再相同：
+#   ASSET —— 随程序一起打包进去的资源（图标、品牌图），onefile 时在临时解包目录
+#   ROOT  —— 程序所在目录，server.js / cloud-agent / relay.config.json 都从这儿找，
+#            绝不能用 _MEIPASS，否则 exe 一退出临时目录就没了
+_FROZEN = bool(getattr(sys, 'frozen', False))
+ASSET = (getattr(sys, '_MEIPASS', '') if _FROZEN else
+         os.path.dirname(os.path.abspath(__file__))) or '.'
+HERE = ASSET
+ROOT = (os.path.dirname(os.path.abspath(sys.executable)) if _FROZEN
+        else os.path.dirname(HERE))                # doubao-bridge 根目录
+ICON = os.path.join(ASSET, 'icon.ico')
+ICON_PNG = os.path.join(ASSET, 'icon.png')
+LOGO_PNG = (os.path.join(ASSET, 'logo_mark.png') if _FROZEN
+            else os.path.join(ROOT, 'brand', 'logo_mark.png'))   # 界面左上角品牌标记用的高清图
+QR_PNG = os.path.join(ROOT, '_pair_qr.png')
 
 # 云主机版：公网入口走 WorkBuddy 云主机中转站，不再用 Cloudflare 隧道。
 # 分享链接网关强制每次请求都带 sharecode，二维码/配对信息必须带完整链接，APP 会自动拆出。
@@ -665,16 +674,126 @@ _CFG_CLOUD = _CFG.get('cloud') or {}
 
 BASE_URL = (_CFG.get('relayUrl') or '').rstrip('/')
 SHARECODE = _CFG.get('sharecode') or ''
-SERVER_URL = BASE_URL + '/?sharecode=' + SHARECODE   # 完整链接：界面显示 + 二维码 + 手动填
-TOKEN = _CFG.get('userToken') or ''
+# 没填 relayUrl = 局域网版：手机和电脑连同一个 WiFi 直连 8787，不经过云端。
+# 填了 relayUrl 的照旧走云主机公网版，行为不变。
+LAN_ONLY = not BASE_URL
+
+
+def _lan_token():
+    """局域网版的令牌：每台机器首次启动随机生成，存进 settings.json，二维码带上。
+
+    绝不能像配置文件那样随包分发——扫码就等于拿到这台电脑的读写权
+    （能发指令、读豆包对话、往本机传文件）。随机 + 落盘，才只对「扫到码的人」有效。
+    """
+    import secrets
+    path = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')),
+                        'BangBangDoubao', 'settings.json')
+    cfg = {}
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            cfg = json.load(f) or {}
+    except Exception:
+        cfg = {}
+    tok = str(cfg.get('lanToken') or '')
+    if len(tok) >= 20:
+        return tok
+    tok = secrets.token_urlsafe(24)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        cfg['lanToken'] = tok
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    return tok
+
+
+TOKEN = _lan_token() if LAN_ONLY else (_CFG.get('userToken') or '')
 AGENT_TOKEN = _CFG.get('agentToken') or ''
-IS_LAN = False  # 云主机公网版
-PAIR = 'BBANG|%s|%s' % (SERVER_URL, TOKEN)
+IS_LAN = LAN_ONLY
 
 # ---------- 局域网直连：手机与电脑同 WiFi 时直连 8787，需要放行防火墙 ----------
 # 规则名用英文，避免 netsh 命令行中文编码问题；只在「专用网络 + 本子网」放行，不暴露公网。
 FW_RULE = 'BangBangDoubao LAN 8787'
 LAN_PORT = 8787
+
+
+_LAN_IP = {'ip': '', 'ts': 0.0}
+
+
+def _ip_score(ip):
+    """越像「家里/办公室 WiFi 的地址」分越高。172.18.x 是 Docker/WSL 的虚拟网卡，直接排除。"""
+    if not ip or ip.startswith(('127.', '169.254.', '0.')):
+        return -1
+    if ip.startswith('172.18.'):
+        return -1
+    if ip.startswith('192.168.'):
+        return 3
+    if ip.startswith('10.'):
+        return 2
+    if ip.startswith('172.'):
+        try:
+            second = int(ip.split('.')[1])
+        except Exception:
+            return -1
+        return 1 if 16 <= second <= 31 else -1
+    return -1
+
+
+def lan_ip(force=False):
+    """本机局域网 IP：先问桥接服务（它自己过滤虚拟网卡），再枚举网卡，最后才用 UDP 出口兜底。"""
+    now = time.time()
+    if not force and _LAN_IP['ip'] and now - _LAN_IP['ts'] < 120:
+        return _LAN_IP['ip']
+
+    cands = []
+    # 1) 桥接服务的 /api/localip：最准，明确排除了 172.18 这类虚拟网段
+    try:
+        import http.client
+        c = http.client.HTTPConnection('127.0.0.1', LAN_PORT, timeout=1.5)
+        c.request('GET', '/api/localip?token=' + TOKEN)
+        j = json.loads(c.getresponse().read().decode('utf-8'))
+        c.close()
+        for it in (j.get('ips') or []):
+            cands.append(str((it or {}).get('ip') or ''))
+    except Exception:
+        pass
+    # 2) 本机主机名解析
+    try:
+        import socket as _s
+        cands += list(_s.gethostbyname_ex(_s.gethostname())[2])
+    except Exception:
+        pass
+    # 3) UDP 出口网卡（可能落在 Hyper-V/WSL 虚拟网卡上，只当兜底）
+    try:
+        import socket as _s
+        s = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))
+        cands.append(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+
+    best, best_score = '', -1
+    for ip in cands:
+        sc = _ip_score(ip)
+        if sc > best_score:
+            best, best_score = ip, sc
+    if best_score < 0:
+        best = ''
+    _LAN_IP['ip'], _LAN_IP['ts'] = best, now
+    return best
+
+
+def server_url():
+    """配对链接：公网版是 域名/?sharecode=xxx，局域网版是 http://ip:8787。"""
+    if not LAN_ONLY:
+        return BASE_URL + '/?sharecode=' + SHARECODE
+    return 'http://%s:%d' % (lan_ip() or '127.0.0.1', LAN_PORT)
+
+
+def pair_string():
+    return 'BBANG|%s|%s' % (server_url(), TOKEN)
 
 
 def lan_ip_list():
@@ -734,6 +853,8 @@ def lan_status():
 def config_issues():
     """自检统一配置：缺项、自相矛盾都报出来。返回问题描述列表。"""
     issues = []
+    if LAN_ONLY:
+        return issues if len(TOKEN) >= 20 else ['局域网令牌过短']
     if not _CFG:
         return ['缺少 relay.config.json，正在用内置默认地址']
     if not SHARECODE:
@@ -747,7 +868,9 @@ def config_issues():
     return issues
 
 def api_url(path):
-    """拼云端 API 地址：网关强制每次请求带 sharecode。"""
+    """拼云端 API 地址：网关强制每次请求带 sharecode。局域网版直连 8787，不带 sharecode。"""
+    if LAN_ONLY:
+        return 'http://%s:%d' % (lan_ip() or '127.0.0.1', LAN_PORT) + path
     sep = '&' if '?' in path else '?'
     return BASE_URL + path + sep + 'sharecode=' + SHARECODE
 # ---------- 接收文件夹（公网版/局域网版共用同一份 APPDATA 配置）----------
@@ -1109,10 +1232,17 @@ def find_exe(name, candidates):
 
 
 NODE_EXE = find_exe('node', [
+    os.path.join(ROOT, 'runtime', 'node', 'node.exe'),   # 安装包自带的运行时优先
     r'C:\Program Files\nodejs\node.exe',
     r'C:\Program Files (x86)\nodejs\node.exe',
     os.path.expandvars(r'%LOCALAPPDATA%\Programs\nodejs\node.exe'),
 ])
+
+
+def _bundled_python():
+    """安装包自带的 Python（ui_helper / ui_worker 要用）。没有就返回空，交回系统 PATH。"""
+    p = os.path.join(ROOT, 'runtime', 'python', 'python.exe')
+    return p if os.path.isfile(p) else ''
 
 
 def _clean_env():
@@ -1124,11 +1254,22 @@ def _clean_env():
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env['PATH'] = (r'C:\Program Files\nodejs;C:\Windows\System32;'
                    r'C:\Windows\System32\WindowsPowerShell\v1.0;C:\Windows;' + ROOT)
+    # 安装包自带的运行时：node 目录前置进 PATH，Python 用 PYTHON_BIN 精确指过去，
+    # server.js 里 spawn 的就是包里这份，不再依赖对方机器上装过什么。
+    rt_node = os.path.join(ROOT, 'runtime', 'node')
+    if os.path.isdir(rt_node):
+        env['PATH'] = rt_node + ';' + env['PATH']
+    py = _bundled_python()
+    if py:
+        env['PYTHON_BIN'] = py
     # 把用户指定的接收文件夹传给 node，两版用同一目录，避免目录差异
     try:
         env['BRIDGE_TRANSFER_DIR'] = get_transfer_dir()
     except Exception:
         pass
+    # 本机桥接必须用同一个令牌：公网版取自 relay.config.json，局域网版是本机随机生成的那串。
+    # 用环境变量传，省得为了一个随机串往磁盘写一份 relay.config.json。
+    env['BRIDGE_TOKEN'] = TOKEN
     return env
 
 
@@ -1183,6 +1324,8 @@ def _agent_pids():
 def ensure_cloud_agent():
     """确保本机云代理在跑（云主机版一键守护：托盘起来它就起来）。"""
     global _agent_proc
+    if LAN_ONLY:
+        return False   # 局域网版没有云端，不需要云代理
     if _agent_pids():
         return True   # 已在运行，避免多实例抢任务
     agent_js = os.path.join(ROOT, 'cloud-agent', 'agent.js')
@@ -1219,7 +1362,12 @@ def local_status(timeout=1.5):
 
 
 def public_status(timeout=12.0):
-    """云主机链路是否通：/api/agent/status 真实反映本机云代理是否连上云端。"""
+    """云主机链路是否通：/api/agent/status 真实反映本机云代理是否连上云端。
+
+    局域网版没有云端，「手机可达」等价于本机 8787 能通。
+    """
+    if LAN_ONLY:
+        return local_status(timeout)
     try:
         import json as _json
         with _open(api_url('/api/agent/status'), timeout, token=AGENT_TOKEN) as r:
@@ -1241,7 +1389,19 @@ class App:
         if _sz:
             self.root.geometry('%dx%d+120+60' % (_sz[0], _sz[1]))
         else:
-            self.root.geometry('470x548+120+60')
+            # 首启没有历史尺寸：按系统 DPI 把设计尺寸折算成物理像素。
+            # 否则 200% 缩放的机器上会开出一个 470×548 的小窗，字都糊在一起。
+            try:
+                _dpi = ctypes.windll.user32.GetDpiForSystem() / 96.0
+            except Exception:
+                _dpi = 1.0
+            _dw = int(round(_DESIGN_W * _dpi))
+            _dh = int(round(_DESIGN_H * _dpi))
+            _sw, _sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            _dw, _dh = min(_dw, _sw - 80), min(_dh, _sh - 120)
+            self.root.geometry('%dx%d+%d+%d' % (_dw, _dh,
+                                                max(20, (_sw - _dw) // 2),
+                                                max(20, (_sh - _dh) // 3)))
         self.root.resizable(True, True)    # 双向自由拉伸，内容等比居中自适应
         self.root.minsize(WIN_MIN_W, WIN_MIN_H)   # 允许自由缩放
         self.root.iconbitmap(ICON)
@@ -1355,7 +1515,7 @@ class App:
         try:
             return bool(IS_LAN)
         except NameError:
-            return SERVER_URL.startswith('http://')
+            return server_url().startswith('http://')
 
     def _pill_ok(self):
         st = getattr(self, '_st', {})
@@ -1398,7 +1558,8 @@ class App:
         self.canvas.pack(fill='both', expand=True)
         qr = qrcode.QRCode(version=None, box_size=6, border=2,
                            error_correction=qrcode.constants.ERROR_CORRECT_M)
-        qr.add_data(PAIR)
+        self._pair = pair_string()
+        qr.add_data(self._pair)
         qr.make(fit=True)
         self._qr_src = qr.make_image(fill_color='#1f2329', back_color='white').convert('RGB')
         # 先把布局算完再画：否则 Canvas 还是 1x1，首帧会按 470x548 画在左上角，
@@ -2029,8 +2190,11 @@ class App:
         # 注意：这里任何异常都不能打断重排，否则守护循环会永久停摆
         try:
             if not getattr(self, '_service_paused', False):
-                if not local_status(1.0) or not _agent_pids():
+                need = (not local_status(1.0)) if LAN_ONLY else (
+                    not local_status(1.0) or not _agent_pids())
+                if need:
                     threading.Thread(target=self._ensure_all, daemon=True).start()
+            self._refresh_pair()
             self._probe()
         except Exception:
             pass
@@ -2040,10 +2204,30 @@ class App:
             except Exception:
                 pass
 
+    def _refresh_pair(self):
+        """局域网版的地址取决于本机 IP：换了网络（WiFi/网线）就要重算二维码，
+        否则手机扫到的还是旧地址。公网版地址固定，直接跳过。"""
+        if not LAN_ONLY:
+            return
+        try:
+            new = pair_string()
+            if new == getattr(self, '_pair', None):
+                return
+            qr = qrcode.QRCode(version=None, box_size=6, border=2,
+                               error_correction=qrcode.constants.ERROR_CORRECT_M)
+            qr.add_data(new)
+            qr.make(fit=True)
+            self._qr_src = qr.make_image(fill_color='#1f2329', back_color='white').convert('RGB')
+            self._pair = new
+            self._draw_canvas()
+        except Exception:
+            pass
+
     def copy_pair(self):
         self.root.clipboard_clear()
-        self.root.clipboard_append(PAIR)
-        messagebox.showinfo('已复制', '配对信息已复制，可在 APP 里粘贴配置。\n\n' + PAIR)
+        pair = pair_string()
+        self.root.clipboard_append(pair)
+        messagebox.showinfo('已复制', '配对信息已复制，可在 APP 里粘贴配置。\n\n' + pair)
 
     def copy_download(self):
         # 云主机版：云端只暴露 /apk（带 token 转发到本机取安装包），/getapp 已不适用
@@ -2286,7 +2470,13 @@ AUTOSTART_NAME = 'BangBangDoubao'
 
 
 def _autostart_cmd():
-    """返回写入注册表的启动命令：pythonw + 本脚本，带 --tray-only 只驻留托盘。"""
+    """返回写入注册表的启动命令：带 --tray-only 只驻留托盘。
+
+    源码运行时是 pythonw + 本脚本；打包成 exe 后必须直接写 exe 自己——
+    冻结环境里 __file__ 指向临时解包目录，写进去下次开机必然找不到。
+    """
+    if _FROZEN:
+        return '"%s" --tray-only' % os.path.abspath(sys.executable)
     pyw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
     if not os.path.exists(pyw):
         pyw = sys.executable

@@ -30,12 +30,37 @@ try {
 
 const PORT = Number(process.env.BRIDGE_PORT || 8787);
 const TOKEN = process.env.BRIDGE_TOKEN || _CFG.localToken || _CFG.userToken || '';
+// 路径不写死任何一台机器的用户名或盘符：全部从环境变量推导，
+// 换电脑、换用户名、换安装位置都能直接用。
+const LOCAL_APP = process.env.LOCALAPPDATA ||
+  path.join(process.env.USERPROFILE || 'C:\\Users\\Default', 'AppData', 'Local');
 const DOUBAO_WORKDIR = process.env.DOUBAO_WORKDIR ||
-  'C:\\Users\\Administrator\\AppData\\Local\\Temp\\scbapp';
+  path.join(LOCAL_APP, 'Temp', 'scbapp');
 const DOUBAO_SESSIONS = process.env.DOUBAO_SESSIONS ||
-  'C:\\Users\\Administrator\\AppData\\Local\\Doubao\\User Data\\Default\\.doubao\\agent_mode\\workspace';
+  path.join(LOCAL_APP, 'Doubao', 'User Data', 'Default', '.doubao', 'agent_mode', 'workspace');
 const WINDOW_TITLE_KEY = process.env.DOUBAO_TITLE_KEY || '豆包';
-const PY = process.env.PYTHON_BIN || 'D:\\python\\python.exe';
+
+// Python 定位：显式指定 → 安装目录自带的运行时 → PATH 里的 python。
+// 托盘拉起本服务时会通过 PYTHON_BIN 显式传入，这里单独跑 server.js 时的兜底。
+function pickPython() {
+  const cands = [];
+  if (process.env.PYTHON_BIN) cands.push(process.env.PYTHON_BIN);
+  cands.push(path.join(__dirname, 'runtime', 'python', 'python.exe'));
+  for (const p of cands) {
+    try { if (fs.statSync(p).isFile()) return p; } catch (_) { }
+  }
+  for (const name of ['python.exe', 'python3.exe']) {
+    for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+      if (!dir) continue;
+      try {
+        const p = path.join(dir, name);
+        if (fs.statSync(p).isFile()) return p;
+      } catch (_) { }
+    }
+  }
+  return 'python';   // 交给 PATH / 系统报错，至少不会硬指向别人的 D:\python
+}
+const PY = pickPython();
 const UI_HELPER = path.join(__dirname, 'ui_helper.py');
 const QUEUE_FILE = path.join(__dirname, 'command_queue.json');
 const INBOX_FILE = path.join(__dirname, 'inbox.json');
