@@ -122,7 +122,10 @@ v4.0–v4.2 把托盘主界面整个重做了一遍，现在的样子：
 
 ## 安装（推荐：给不会配环境的人）
 
-双击 `帮帮豆包_安装程序.exe` 就行。Python 3.12（含 Pillow）与 Node 22 都打在安装包里，
+**直接下载**：[最新 Release](https://github.com/vurtne2022/bangbang-doubao-cloud/releases/latest)
+→ `BangBangDoubao_Setup_v4.4.exe`（95.9 MB，SHA256 见发布页）。
+
+双击安装程序就行。Python 3.12（含 Pillow）与 Node 22 都打在安装包里，
 对方机器不需要预装任何运行时，也不需要管理员权限（默认装到
 `%LOCALAPPDATA%\Programs\帮帮豆包`）。
 
@@ -140,10 +143,13 @@ v4.0–v4.2 把托盘主界面整个重做了一遍，现在的样子：
 批量部署用静默模式，走的是同一套安装逻辑：
 
 ```
-帮帮豆包_安装程序.exe --silent --dir "D:\帮帮豆包" ^
+BangBangDoubao_Setup_v4.4.exe --silent --dir "D:\帮帮豆包" ^
    --relay https://xxx.app.workbuddy.host --sharecode XXXX ^
    --wbpk wbpk_xxx [--autostart] [--no-shortcut] [--no-launch]
 ```
+
+> 发布到 GitHub 时资产名用英文 `BangBangDoubao_Setup_v4.4.exe`（GitHub 会把中文资产名清洗成
+> `_._v4.4.exe` 这类乱码）；本地构建产出的仍是 `dist_installer\帮帮豆包_安装程序.exe`，改名不影响运行。
 
 ### 自己出安装包
 
