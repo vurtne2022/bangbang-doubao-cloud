@@ -257,7 +257,7 @@ def collapsed_bar_image(w, h, count):
         d.text((_px(26) * s, _px(9) * s), '在线设备 · 一起帮版',
                font=_font(14, True, s), fill=(19, 33, 61, 255))
         f = _font(12, False, s)
-        txt = '%d 台在线 · 点右上角状态按钮扫码' % count
+        txt = '%d 台在线 · 点右上角图标扫码' % count
         bb = d.textbbox((0, 0), txt, font=f)
         d.text(((w - _px(14)) * s - (bb[2] - bb[0]), _px(11) * s), txt,
                font=f, fill=(47, 102, 214, 255))
@@ -288,20 +288,71 @@ def brand_mark_image(size=40):
     return ImageTk.PhotoImage(img.resize((box, box), Image.Resampling.LANCZOS))
 
 
-def status_pill_image(w, h, ok, label, expanded=False):
-    """右上角状态按钮：一起帮版里它就是配对说明的收纳开关。
+def _link_color(state):
+    """状态图标配色：亮绿实心=正在使用，绿描边=链路就绪待连，
+    橙/红=异常，灰=检测中或服务已停止。"""
+    return {
+        'active': ((105, 219, 124, 255), 'fill'),
+        'ready':  ((150, 205, 168, 255), 'outline'),
+        'warn':   ((255, 198, 82, 255), 'fill'),
+        'bad':    ((255, 135, 135, 255), 'fill'),
+        'off':    ((178, 188, 208, 255), 'fill'),
+    }.get(state, ((178, 188, 208, 255), 'fill'))
 
-    右侧小三角用 polygon 自绘（微软雅黑缺 ▶/▾ 字形），展开时朝上、收起时朝下。
+
+def _wifi_icon(d, x, y, size, s, col, mode):
+    """WiFi 信号：三条同心弧（225°~315° 上半扇）+ 底部圆点。"""
+    lw = max(1, int(round((1.6 if mode == 'outline' else 2.2) * s)))
+    cx, cy = x + size / 2.0, y + size * 0.80
+    dot = max(1.5, size * 0.078)
+    for r in (size * 0.30, size * 0.50, size * 0.70):
+        d.arc([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s],
+              225, 315, fill=col, width=lw)
+    if mode == 'outline':
+        d.ellipse([(cx - dot) * s, (cy - dot) * s, (cx + dot) * s, (cy + dot) * s],
+                  outline=col, width=lw)
+    else:
+        d.ellipse([(cx - dot) * s, (cy - dot) * s, (cx + dot) * s, (cy + dot) * s],
+                  fill=col)
+
+
+def _cloud_icon(d, x, y, iw, ih, s, col, mode):
+    """云朵：底部圆角条 + 三个叠圆。outline 模式只描边，表示链路就绪但暂未使用。"""
+    lw = max(1, int(round(1.6 * s)))
+    parts_rect = [x * s, (y + ih * 0.50) * s, (x + iw) * s, (y + ih * 0.88) * s]
+    circles = [
+        [(x + iw * 0.08) * s, (y + ih * 0.26) * s, (x + iw * 0.46) * s, (y + ih * 0.68) * s],
+        [(x + iw * 0.34) * s, (y + ih * 0.06) * s, (x + iw * 0.76) * s, (y + ih * 0.62) * s],
+        [(x + iw * 0.62) * s, (y + ih * 0.28) * s, (x + iw * 0.96) * s, (y + ih * 0.72) * s],
+    ]
+    if mode == 'outline':
+        d.rounded_rectangle(parts_rect, radius=ih * 0.18 * s, outline=col, width=lw)
+        for box in circles:
+            d.ellipse(box, outline=col, width=lw)
+    else:
+        d.rounded_rectangle(parts_rect, radius=ih * 0.18 * s, fill=col)
+        for box in circles:
+            d.ellipse(box, fill=col)
+
+
+def status_pill_image(w, h, wifi_state, cloud_state, label, expanded=False):
+    """右上角状态按钮：左边 WiFi 信号 = 局域网直连，右边云朵 = 云主机链路。
+
+    它同时是二维码浮层的唯一开关（点它才弹出）。状态刷新只替换这一张图，
+    主界面 items 一个都不动，连接变化不会再「弹出」任何东西。
     """
+    wc, wm = _link_color(wifi_state)
+    cc, cm = _link_color(cloud_state)
     def paint(d, s):
         _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
                fill=(255, 255, 255, 62), outline=(255, 255, 255, 200), width=s)
-        col = (105, 219, 124) if ok else ((255, 135, 135) if ok is False else (255, 212, 59))
-        d.ellipse([_px(10) * s, (h // 2 - _px(4)) * s, _px(18) * s, (h // 2 + _px(4)) * s],
-                  fill=col + (255,))
-        d.text((_px(26) * s, (h // 2 - _px(8)) * s), label,
-               font=_font(12, False, s), fill=(246, 249, 255, 255))
-        ax, ay = (w - _px(16)) * s, (h // 2) * s
+        iy = h * 0.24
+        _wifi_icon(d, _px(9), iy, _px(17), s, wc, wm)
+        _cloud_icon(d, _px(31), iy + _px(1), _px(20), _px(16), s, cc, cm)
+        f = _font(11, False, s)
+        d.text((_px(56) * s, (h / 2 - _px(7)) * s), label,
+               font=f, fill=(246, 249, 255, 255))
+        ax, ay = (w - _px(15)) * s, (h / 2) * s
         r = _px(4) * s
         if expanded:
             pts = [(ax - r, ay + r * 0.5), (ax + r, ay + r * 0.5), (ax, ay - r * 0.5)]
@@ -309,6 +360,71 @@ def status_pill_image(w, h, ok, label, expanded=False):
             pts = [(ax - r, ay - r * 0.5), (ax + r, ay - r * 0.5), (ax, ay + r * 0.5)]
         d.polygon(pts, fill=(246, 249, 255, 255))
     return _aa(w, h, paint)
+
+
+def hint_bar_image(w, h, text):
+    """设备区小提示：PIL 绘制，字号跟界面同比例，杜绝 Tk 字体叠影。"""
+    def paint(d, s):
+        f = _font(11, False, s)
+        bb = d.textbbox((0, 0), text, font=f)
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0],
+                (h * s - (bb[3] - bb[1])) / 2 - bb[1]),
+               text, font=f, fill=(52, 70, 108, 255))
+    return _aa(w, h, paint)
+
+
+def overlay_mask(w, h, alpha=95):
+    """浮层遮罩：只压暗，不重排、不替换主界面任何 items。"""
+    return ImageTk.PhotoImage(
+        Image.new('RGBA', (max(1, w), max(1, h)), (8, 14, 32, alpha)))
+
+
+def qr_overlay_card(w, h, qr_src, title, lines, foot):
+    """二维码浮层卡片：标题 + 二维码 + 说明 + 关闭圆钮，全部 PIL 绘制。"""
+    s = _AA
+    img = Image.new('RGBA', (max(1, w * s), max(1, h * s)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pad = _px(9)
+    _rrect(d, [pad, pad + _px(7), w - pad, h - pad + _px(7)], _px(24), s,
+           fill=(8, 16, 38, 70))
+    _rrect(d, [pad, pad, w - pad, h - pad], _px(24), s,
+           fill=(255, 255, 255, 250), outline=(255, 255, 255, 255), width=s)
+    # 右上角关闭圆钮
+    cx, cy, r = w - pad - _px(21), pad + _px(21), _px(11)
+    d.ellipse([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s],
+              fill=(231, 238, 251, 255))
+    q = _px(5)
+    d.line([(cx - q) * s, (cy - q) * s, (cx + q) * s, (cy + q) * s],
+           fill=(86, 102, 136, 255), width=max(1, 2 * s))
+    d.line([(cx + q) * s, (cy - q) * s, (cx - q) * s, (cy + q) * s],
+           fill=(86, 102, 136, 255), width=max(1, 2 * s))
+    # 标题
+    ft = _font(17, True, s)
+    bb = d.textbbox((0, 0), title, font=ft)
+    d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], _px(24) * s), title,
+           font=ft, fill=(24, 40, 76, 255))
+    # 二维码（白底留边）
+    qs, qy = _px(196), _px(64)
+    qimg = qr_src.resize((max(1, qs * s), max(1, qs * s)),
+                         Image.Resampling.LANCZOS).convert('RGBA')
+    qbox = Image.new('RGBA', (qs * s + _px(12) * s, qs * s + _px(12) * s),
+                     (255, 255, 255, 255))
+    qbox.alpha_composite(qimg, (_px(6) * s, _px(6) * s))
+    img.alpha_composite(qbox, (int((w * s - qbox.width) / 2), int(qy * s)))
+    # 说明文字
+    f1, f2 = _font(12, False, s), _font(10, False, s)
+    ty = qy + qs + _px(22)
+    for i, txt in enumerate(lines):
+        fnt = f1 if i == 0 else f2
+        col = (40, 58, 96, 255) if i == 0 else (110, 124, 150, 255)
+        b = d.textbbox((0, 0), txt, font=fnt)
+        d.text(((w * s - (b[2] - b[0])) / 2 - b[0], (ty + i * _px(22)) * s),
+               txt, font=fnt, fill=col)
+    b = d.textbbox((0, 0), foot, font=f2)
+    d.text(((w * s - (b[2] - b[0])) / 2 - b[0], (h - pad - _px(24)) * s),
+           foot, font=f2, fill=(120, 134, 160, 255))
+    return ImageTk.PhotoImage(
+        img.resize((max(1, w), max(1, h)), Image.Resampling.LANCZOS))
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -925,10 +1041,12 @@ class App:
         self._st = {'local': None, 'pub': None}
         self._service_paused = False     # 用户按了「一键停止」后置 True，守护循环暂停自愈
         self.addr_visible = False        # 手动连接地址默认收起，点提示行才展开
-        # 一起帮版：连接卡片可完全折叠，腾出的空间铺在线设备图标
-        # 一起帮版默认收起：配对说明收纳在右上角「已连接」按钮里，
-        # 打开就先看在线设备，点按钮才展开说明 + 二维码。
-        self.card_collapsed = bool(load_settings().get('card_collapsed', True))
+        # 一起帮版：主界面恒为「在线设备页」，二维码是叠在它上层的浮层。
+        # 浮层只有点右上角状态按钮才出现，连接状态/设备变化都不会把它弹出来。
+        self.qr_overlay = False
+        self._dev_dirty = False
+        self._frame = None
+        self._overlay_imgs = []
         self._devices = []
         self._dev_sig = None
         self._device_hits = []
@@ -1083,15 +1201,15 @@ class App:
             ch = _DESIGN_H
         # 记下这一帧是按什么尺寸画的，尺寸看门狗据此判断要不要补画
         self._drawn_for = (c.winfo_width(), c.winfo_height())
-        # 一起帮版：收起=在线设备页；展开=配对说明页（说明 + 二维码常显）。
-        # 两态统一用 748 高度，缩放和居中不变，右上角状态按钮就不会在开合时跳位。
-        collapsed = getattr(self, 'card_collapsed', False)
+        # 主界面恒为「在线设备页」，固定 748 高度，缩放与居中永远一致。
+        # 二维码是叠在它上层的浮层，不再是第二个页面，开合不会让背景重排。
         need_h = 748
         # 等比取小：内容永远完整、不变形；窗口几何完全交给用户控制，绝不回写
         scale = min(cw / float(_DESIGN_W), ch / float(need_h))
         _UI_SCALE = max(0.7, min(2.6, scale))
         W, H = _px(470), _px(need_h)
         ox, oy = (cw - W) // 2, (ch - H) // 2
+        self._frame = (ox, oy, W, H, cw, ch)
         c.delete('all')
         self._imgs = []
         self._btn_photos = {}
@@ -1105,50 +1223,27 @@ class App:
 
         mark = keep(brand_mark_image(_px(40)))
         c.create_image(ox + _px(18), oy + _px(16), image=mark, anchor='nw')
-        sub = '电脑端 · 一起帮版'
-        head = keep(header_overlay(W, '帮帮豆包', sub))
+        head = keep(header_overlay(W, '帮帮豆包', '电脑端 · 一起帮版'))
         c.create_image(ox, oy + _px(4), image=head, anchor='nw')
-        ok = self._pill_ok()
-        if self._service_paused:
-            ok, pill_text = False, '已停止'
-        else:
-            pill_text = '已连接' if ok else ('离线' if ok is False else '检测中')
-        pill = keep(status_pill_image(_px(130), _px(30), ok, pill_text,
-                                      expanded=not collapsed))
+        # 状态按钮：WiFi 信号 + 云朵，各自反映一条链路；点它才弹二维码浮层
+        wifi, cloud, label = self._link_states()
+        pw, ph = self._pill_size()
+        pill = keep(status_pill_image(pw, ph, wifi, cloud, label,
+                                      expanded=self.qr_overlay))
         self._pill_photo = pill
-        self._pill_item = c.create_image(ox + W - _px(148), oy + _px(21),
+        self._pill_item = c.create_image(ox + W - pw - _px(20), oy + _px(21),
                                          image=pill, anchor='nw')
-        # 一起帮版：右上角状态按钮 = 配对说明的收纳开关
-        c.tag_bind(self._pill_item, '<Button-1>', lambda e: self.toggle_collapse())
+        c.tag_bind(self._pill_item, '<Button-1>', lambda e: self.toggle_qr_overlay())
         c.tag_bind(self._pill_item, '<Enter>', lambda e: c.config(cursor='hand2'))
         c.tag_bind(self._pill_item, '<Leave>', lambda e: c.config(cursor=''))
 
+        # 在线设备页（主界面）：标题条不绑定任何点击，避免误触弹出二维码
         self._card_top = oy + _px(72)
-        if collapsed:
-            bar = keep(collapsed_bar_image(_px(438), _px(34),
-                                           len(getattr(self, '_devices', []) or [])))
-            self._card_item = c.create_image(ox + _px(4), self._card_top, image=bar, anchor='nw')
-            c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
-            c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
-            self._draw_device_grid(c, ox, oy, keep)
-        else:
-            # 一起帮版：展开后只给二维码，扫码即配对；地址/令牌/手动填地址都不再展示
-            qcard = keep(glass_card(_px(438), _px(390), 20))
-            self._card_item = c.create_image(ox + _px(4), oy + _px(72),
-                                             image=qcard, anchor='nw')
-            qp = self._qr_photo()
-            c.create_image(ox + (W - _px(176)) // 2, oy + _px(104),
-                           image=qp, anchor='nw')
-            c.create_text(ox + W // 2, oy + _px(310),
-                          text='用「帮帮豆包」APP 扫码配对', anchor='n',
-                          fill='#28406e', font=('Microsoft YaHei', max(9, _px(14))))
-            c.create_text(ox + W // 2, oy + _px(340),
-                          text='连上后会自动出现在设备列表里', anchor='n',
-                          fill='#5c6a86', font=('Microsoft YaHei', max(8, _px(11))))
-            c.create_text(ox + W // 2, oy + _px(374),
-                          text='点右上角状态按钮可返回设备列表', anchor='n',
-                          fill='#75849f', font=('Microsoft YaHei', max(8, _px(10))))
-            self._device_hits = []
+        bar = keep(collapsed_bar_image(_px(438), _px(34),
+                                       len(getattr(self, '_devices', []) or [])))
+        self._card_item = c.create_image(ox + _px(4), self._card_top,
+                                         image=bar, anchor='nw')
+        self._draw_device_grid(c, ox, oy, keep)
 
         btn_y = _px(486)
 
@@ -1173,18 +1268,121 @@ class App:
             y = oy + gy + row * _px(56)
             self._add_button(x, y, _px(213), _px(46), label, cmd, style)
 
-    # ---------- 一起帮版：折叠 / 设备网格 / 定向投递 ----------
-    def toggle_collapse(self):
-        """完全折叠或展开「连接手机」卡片，状态写入 settings.json。"""
-        self.card_collapsed = not getattr(self, 'card_collapsed', False)
+        # 整屏重绘（缩放/设备变化/一键开关）时按当前开关把浮层补回上层；
+        # 但连接状态变化走 _refresh_status → 只换状态按钮那张图，不触发这里。
+        if getattr(self, 'qr_overlay', False):
+            self._draw_qr_overlay()
+
+    # ---------- 一起帮版：双链路状态 / 二维码浮层 ----------
+    def _pill_size(self):
+        return (_px(176), _px(30))
+
+    def _link_states(self):
+        """返回 (WiFi 状态, 云状态, 总文字)。
+
+        WiFi  = 局域网直连：有手机 via=lan 正在用 → active；
+                本机服务在跑 → ready（链路就绪待连）；服务挂 → bad。
+                不掺防火墙配置（那是"放行设置"，不是"连接状态"），
+                避免启动瞬间 netsh 探测抖动把图标误报成橙色。
+        云    = 云主机链路：agent 在线 → active/ready；掉线 → bad。
+        两态都取设备心跳里的 via 字段（APP 上报当前链路）+ 本机探测结果。
+        """
+        st = getattr(self, '_st', {})
+        local, pub = st.get('local'), st.get('pub')
+        devs = getattr(self, '_devices', []) or []
+        via = [str(d.get('via') or '').lower() for d in devs]
+        has_lan = any(v in ('lan', 'wifi', 'local') for v in via)
+        has_wan = any(v in ('wan', 'relay', 'cloud') for v in via)
+        if getattr(self, '_service_paused', False):
+            return ('off', 'off', '已停止')
+        # WiFi 直连：只看服务在不在 + 有没有手机真的走 LAN
+        if local is False:
+            wifi = 'bad'
+        elif local is True:
+            wifi = 'active' if has_lan else 'ready'
+        else:
+            wifi = 'off'
+        # 云主机
+        if pub is True:
+            cloud = 'active' if has_wan else 'ready'
+        elif pub is False:
+            cloud = 'bad'
+        else:
+            cloud = 'off'
+        if wifi in ('active', 'ready') and cloud in ('active', 'ready'):
+            label = '已连接'
+        elif wifi in ('bad', 'off') and cloud in ('bad', 'off'):
+            label = '离线' if (wifi == 'bad' or cloud == 'bad') else '检测中'
+        else:
+            label = '部分连接'
+        return (wifi, cloud, label)
+
+    def _update_pill_only(self):
+        """状态刷新只替换右上角按钮那张图，主界面 items 一个都不动。"""
+        c = getattr(self, 'canvas', None)
+        if c is None or not hasattr(self, '_pill_item'):
+            return
+        wifi, cloud, label = self._link_states()
+        pw, ph = self._pill_size()
+        img = status_pill_image(pw, ph, wifi, cloud, label,
+                                expanded=getattr(self, 'qr_overlay', False))
+        self._imgs.append(img)
+        self._pill_photo = img
         try:
-            s = load_settings()
-            s['card_collapsed'] = self.card_collapsed
-            save_settings(s)
+            c.itemconfig(self._pill_item, image=img)
         except Exception:
             pass
-        self._dev_sig = None
-        self._draw_canvas()
+
+    def toggle_qr_overlay(self):
+        """二维码浮层的唯一开关：只有点右上角状态按钮（或托盘菜单）才切换。
+
+        显示时只往 Canvas 上层追加 items，隐藏时只删这一层；
+        主界面背景从头到尾不重排、不替换、不消失。
+        """
+        self.qr_overlay = not getattr(self, 'qr_overlay', False)
+        if self.qr_overlay:
+            self._draw_qr_overlay()
+        else:
+            try:
+                self.canvas.delete('qr_overlay')
+            except Exception:
+                pass
+            # 浮层打开期间攒下的设备变化，关掉后一次性重画
+            if getattr(self, '_dev_dirty', False):
+                self._dev_dirty = False
+                self._draw_canvas()
+                return
+        self._update_pill_only()
+
+    def toggle_collapse(self):
+        """兼容托盘菜单旧调用名，语义已改为「开关二维码浮层」。"""
+        self.toggle_qr_overlay()
+
+    def _draw_qr_overlay(self):
+        """把二维码浮层画在主界面上层（独立 tag，点击任意处收起）。"""
+        c = getattr(self, 'canvas', None)
+        f = getattr(self, '_frame', None)
+        if c is None or not f:
+            return
+        ox, oy, W, H, cw, ch = f
+        try:
+            c.delete('qr_overlay')
+        except Exception:
+            pass
+        mask = overlay_mask(cw, ch)
+        card_w, card_h = _px(330), _px(400)
+        card = qr_overlay_card(
+            card_w, card_h, self._qr_src, '扫码配对',
+            ['用「帮帮豆包」APP 扫码配对', '连上后自动出现在设备列表里'],
+            '点任意处或右上角图标收起')
+        self._overlay_imgs = [mask, card]     # 覆盖旧引用，避免反复开关堆积
+        c.create_image(0, 0, image=mask, anchor='nw', tags=('qr_overlay',))
+        c.create_image(ox + (W - card_w) // 2, oy + (H - card_h) // 2,
+                       image=card, anchor='nw', tags=('qr_overlay',))
+        c.tag_bind('qr_overlay', '<Button-1>', lambda e: self.toggle_qr_overlay())
+        c.tag_bind('qr_overlay', '<Enter>', lambda e: c.config(cursor='hand2'))
+        c.tag_bind('qr_overlay', '<Leave>', lambda e: c.config(cursor=''))
+        c.tag_raise('qr_overlay')
 
     def _draw_device_grid(self, c, ox, oy, keep):
         """在线设备网格：按数量自适应列数与图标大小，整体水平/垂直居中。"""
@@ -1227,12 +1425,13 @@ class App:
             c.tag_bind(item, '<Leave>', lambda e: c.config(cursor=''))
             self._device_hits.append((x, y, x + w, y + h, d['id'], d['name']))
         if n <= 4:
-            hint = ('暂无手机连接 · 装 APP 扫码后自动出现'
+            hint = ('暂无手机连接 · 点右上角图标扫码'
                     if not devs else
                     '拖文件到图标即可发送 · 点图标可多选')
-            c.create_text(ox + _px(470) // 2, y0 + total_h + _px(18),
-                          text=hint, anchor='n', fill='#4a5b7d',
-                          font=('Microsoft YaHei', max(8, _px(11))))
+            hw, hh = _px(410), _px(24)
+            himg = keep(hint_bar_image(hw, hh, hint))
+            c.create_image(ox + (_px(470) - hw) // 2, y0 + total_h + _px(12),
+                           image=himg, anchor='nw')
 
     def _device_tick(self):
         """后台拉在线设备；只在列表签名变化时重绘，避免闪屏。"""
@@ -1255,13 +1454,19 @@ class App:
             pass
 
     def _apply_devices(self, devs):
-        sig = tuple((d.get('id'), d.get('name')) for d in devs)
+        sig = tuple((d.get('id'), d.get('name'), d.get('via')) for d in devs)
         if sig == getattr(self, '_dev_sig', None):
             return
         self._dev_sig = sig
         self._devices = devs
-        if getattr(self, 'card_collapsed', False) and not getattr(self, 'hidden', False):
-            self._draw_canvas()
+        if getattr(self, 'hidden', False):
+            return
+        if getattr(self, 'qr_overlay', False):
+            # 浮层打开时背景主界面保持不变，只记脏标记，关掉后再补画
+            self._dev_dirty = True
+            self._update_pill_only()   # 链路可能变了，只更新状态图标
+            return
+        self._draw_canvas()
 
     def _hit_device(self, pt):
         """把拖放落点（窗口客户区坐标）映射到某个设备图标。"""
@@ -1371,44 +1576,16 @@ class App:
                 'action=allow protocol=TCP localport=8787 profile=private' % FW_RULE)
 
     def _on_card_click(self, event):
-        """点卡片里的「手动填地址」提示行：展开 / 收起手动连接地址。
+        """标题条不再是可点热区：二维码只由右上角状态按钮开关。
 
-        一起帮版：卡片已完全折叠时，整条标题都是「展开卡片」热区。
+        旧版「手动填地址 / 展开卡片」热区已移除，避免误触弹出浮层。
         """
-        if getattr(self, 'card_collapsed', False):
-            self.toggle_collapse()
-            return
-        top = getattr(self, '_card_top', 0) + _px(20)
-        rel = event.y - top
-        if getattr(self, 'addr_visible', False):
-            if _px(70) <= rel <= _px(132):
-                self.addr_visible = False
-                self._reclip_card()
-        else:
-            if _px(116) <= rel <= _px(144):
-                if fw_rule_exists() is False:
-                    self.fix_firewall()
-                return
-            if _px(70) <= rel <= _px(96):
-                self.addr_visible = True
-                self._reclip_card()
+        return
 
     def _on_card_motion(self, event):
-        """鼠标移到「手动填地址」提示行上时变成小手，提示可点。"""
-        if getattr(self, 'card_collapsed', False):
-            try:
-                self.canvas.config(cursor='hand2')
-            except Exception:
-                pass
-            return
-        top = getattr(self, '_card_top', 0) + _px(20)
-        rel = event.y - top
-        if getattr(self, 'addr_visible', False):
-            hot = (_px(70) <= rel <= _px(132))
-        else:
-            hot = (_px(70) <= rel <= _px(96)) or (_px(116) <= rel <= _px(144))
+        """标题条不做 hover 热区。"""
         try:
-            self.canvas.config(cursor='hand2' if hot else '')
+            self.canvas.config(cursor='')
         except Exception:
             pass
 
@@ -1498,28 +1675,13 @@ class App:
             self.canvas.itemconfig(item, image=pair[1] if on else pair[0])
 
     def _refresh_status(self):
-        """更新状态胶囊与卡片内的状态文字（都用 PIL 重渲染图片）。"""
-        c = getattr(self, 'canvas', None)
-        if c is None:
-            return
-        ok = self._pill_ok()
-        if getattr(self, '_service_paused', False):
-            ok, ptext = False, '已停止'
-        else:
-            ptext = '已连接' if ok else ('离线' if ok is False else '检测中')
-        new_pill = status_pill_image(_px(130), _px(30), ok, ptext,
-                                     expanded=not getattr(self, 'card_collapsed', False))
-        self._imgs.append(new_pill)
-        self._pill_photo = new_pill
-        if hasattr(self, '_pill_item'):
-            c.itemconfig(self._pill_item, image=new_pill)
-        stext, scolor = self._status_info()
-        new_card = info_card(_px(438), _px(174), stext, scolor, self._is_lan(), SERVER_URL, TOKEN,
-                             getattr(self, 'addr_visible', False), *self._lan_args(),
-                             badge='一起帮版')
-        self._imgs.append(new_card)
-        if hasattr(self, '_card_item'):
-            c.itemconfig(self._card_item, image=new_card)
+        """状态探测回来后只更新右上角按钮的双图标。
+
+        以前这里会把主界面卡片整张换成「连接手机」说明卡，
+        表现为「每次连接变化都会弹出一块东西 / 显示紊乱」，现已彻底移除：
+        主界面、设备页、浮层都不因状态刷新而重绘。
+        """
+        self._update_pill_only()
 
     def _probe(self):
         """后台线程探测本地+公网状态，避免卡界面。"""
@@ -1748,7 +1910,7 @@ class App:
             (6, '设置接收文件夹'),
             (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
             (8, '放行局域网端口（防火墙）'),
-            (9, ('显示配对二维码' if getattr(self, 'card_collapsed', False)
+            (9, ('显示配对二维码' if not getattr(self, 'qr_overlay', False)
                  else '收起二维码（显示设备）')),
             (4, '退出'),
         ])
