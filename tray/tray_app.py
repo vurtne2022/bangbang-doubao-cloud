@@ -70,6 +70,67 @@ def _set_hd_window_icons(root, path):
         pass
 
 
+def _round_window(root, radius=None):
+    """把窗口裁成圆角。
+
+    Win11 有原生圆角（DWM，带抗锯齿与阴影）；Win10 只能 SetWindowRgn 裁区域，
+    边缘略硬，但视觉上是圆角窗口。半径按 DPI 折算成物理像素。
+    """
+    try:
+        u = ctypes.windll.user32
+        u.GetAncestor.argtypes = [w.HWND, ctypes.c_uint]
+        u.GetAncestor.restype = w.HWND
+        hwnd = u.GetAncestor(root.winfo_id(), 2) or root.winfo_id()   # GA_ROOT
+        try:
+            pref = ctypes.c_int(2)      # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                w.HWND(hwnd), 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        except Exception:
+            pass
+        try:
+            dark = ctypes.c_int(1)      # DWMWA_USE_IMMERSIVE_DARK_MODE
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                w.HWND(hwnd), 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        except Exception:
+            pass
+        if radius is None:
+            try:
+                dpi = u.GetDpiForSystem()
+            except Exception:
+                dpi = 96
+            radius = max(6, int(round(11 * (dpi or 96) / 96.0)))   # 物理像素
+        rect = w.RECT()
+        u.GetWindowRect(hwnd, ctypes.byref(rect))
+        rw, rh = rect.right - rect.left, rect.bottom - rect.top
+        if rw <= 0 or rh <= 0:
+            return
+        gdi = ctypes.windll.gdi32
+        gdi.CreateRoundRectRgn.restype = w.HANDLE
+        gdi.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
+        rgn = gdi.CreateRoundRectRgn(0, 0, rw + 1, rh + 1, radius * 2, radius * 2)
+        if rgn:
+            u.SetWindowRgn(hwnd, rgn, True)
+    except Exception:
+        pass
+
+
+def _apply_frameless_style(root):
+    """无边框窗口默认不进任务栏，补一个 WS_EX_APPWINDOW 让它照常出现。"""
+    try:
+        u = ctypes.windll.user32
+        u.GetAncestor.argtypes = [w.HWND, ctypes.c_uint]
+        u.GetAncestor.restype = w.HWND
+        hwnd = u.GetAncestor(root.winfo_id(), 2) or root.winfo_id()
+        GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW = -20, 0x00040000, 0x00000080
+        ex = u.GetWindowLongW(w.HWND(hwnd), GWL_EXSTYLE)
+        u.SetWindowLongW(w.HWND(hwnd), GWL_EXSTYLE,
+                         (ex | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW)
+        u.SetWindowPos(w.HWND(hwnd), None, 0, 0, 0, 0,
+                       0x0020 | 0x0002 | 0x0001 | 0x0004)
+    except Exception:
+        pass
+
+
 # ============================================================
 # Aurora Glass 视觉引擎（与手机端「弥散冰玻」同风格）
 # 所有圆角/文字统一 3x 超采样后 LANCZOS 缩回，消除锯齿与发虚。
@@ -78,6 +139,16 @@ _FONT_PATH = r'C:\Windows\Fonts\msyh.ttc'
 _FONT_BOLD = r'C:\Windows\Fonts\msyhbd.ttc'
 _UI_SCALE = 1.0          # 全局缩放因子，由 _draw_canvas 按 Canvas 实际尺寸设置
 _DESIGN_W = 470          # 设计基准宽度
+
+# 自绘窗口边框。
+# Win10（19045）上 SetWindowRgn 会把窗口退化成「经典粗灰边框 + 无阴影」，
+# 圆角边缘还是无抗锯齿的硬台阶，看起来像一刀切。所以改成无边框窗口：
+#   窗口背景 = 色键（-transparentcolor）→ 圆角外自动透出桌面
+#   标题栏、拖动、缩放、收起按钮全部自己画
+FRAMELESS = True
+KEY_HEX = '#0e0f11'
+KEY_RGB = (14, 15, 17)
+CORNER_PX = 16           # 设计像素半径（按 _px 折算成物理像素）
 _DESIGN_H = 548          # 设计基准高度（二维码收起；去掉「③ 装 APK」那行后整体上移 22）
 _AA = 3                  # 超采样倍数
 
@@ -107,8 +178,12 @@ def _rrect(d, box, radius, s=1, **kw):
     d.rounded_rectangle([v * s for v in box], radius=radius * s, **kw)
 
 
-def aurora_background(w, h):
-    """纵向深蓝→浅灰白渐变 + 三团弥散光斑。"""
+def aurora_background(w, h, corner_r=0):
+    """纵向深蓝→浅灰白渐变 + 三团弥散光斑。
+
+    corner_r > 0 时把四角裁成圆角并填成色键色：窗口是 -transparentcolor 的，
+    这些像素会直接透出桌面，等效「抗锯齿圆角」。
+    """
     stops = [(0.00, (8, 13, 28)), (0.16, (18, 32, 66)), (0.32, (49, 88, 186)),
              (0.46, (143, 176, 240)), (0.60, (226, 235, 248)), (1.00, (242, 246, 252))]
     grad = Image.new('RGB', (1, 256))
@@ -138,6 +213,16 @@ def aurora_background(w, h):
         a = int(140 * (1 - y / top.height))
         td.line([(0, y), (w, y)], fill=(6, 10, 22, a))
     base.alpha_composite(top, (0, 0))
+    if corner_r and corner_r > 1:
+        s = 4
+        bw, bh = max(1, w * s), max(1, h * s)
+        mask = Image.new('L', (bw, bh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [0, 0, bw - 1, bh - 1], radius=corner_r * s, fill=255)
+        mask = mask.resize((w, h), Image.Resampling.LANCZOS)
+        out = Image.new('RGB', (w, h), KEY_RGB)
+        out.paste(base.convert('RGB'), (0, 0), mask)
+        return ImageTk.PhotoImage(out)
     return ImageTk.PhotoImage(base.convert('RGB'))
 
 
@@ -148,9 +233,9 @@ def _hex_rgb(s):
 
 def header_overlay(w, title, sub):
     def paint(d, s):
-        d.text((_px(68) * s, _px(12) * s), title, font=_font(21, True, s), fill=(246, 248, 255, 255))
-        d.text((_px(68) * s, _px(50) * s), sub, font=_font(12, False, s), fill=(219, 230, 255, 255))
-    return _aa(w, _px(90), paint)
+        d.text((_px(80) * s, _px(12) * s), title, font=_font(26, True, s), fill=(246, 248, 255, 255))
+        d.text((_px(80) * s, _px(52) * s), sub, font=_font(13, False, s), fill=(219, 230, 255, 255))
+    return _aa(w, _px(96), paint)
 
 
 def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False,
@@ -292,8 +377,8 @@ def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
                outline=(255, 255, 255, 240), width=s)
         cx = w / 2.0
         blue = (47, 102, 230, 255)
-        iw = min(w * 0.42, h * 0.44)        # 图标宽度随卡片等比放大（略收，给名字留位）
-        top = h * 0.11
+        iw = min(w * 0.38, h * 0.42)        # 图标随卡片等比，内留白比旧版收紧
+        top = h * 0.13
         lw = max(1, int(round(2 * k * s)))
         if is_pc:
             bw, bh = iw, iw * 0.72
@@ -322,7 +407,7 @@ def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
         f = _font(max(9, min(20, int(11 * k))), True, s)
         label = name if len(name) <= 7 else name[:6] + '…'
         bb = d.textbbox((0, 0), label, font=f)
-        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], (h * 0.735) * s),
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], (h * 0.77) * s),
                label, font=f, fill=(19, 33, 61, 255))
     return _aa(w, h + _px(8) * k, paint)
 
@@ -415,6 +500,21 @@ def _cloud_icon(d, x, y, iw, ih, s, col, mode):
             d.ellipse(box, fill=col)
 
 
+def chrome_btn_image(size, hover=False):
+    """无边框窗口右上角的「收起」按钮：玻璃圆钮 + 白色 ✕。"""
+    def paint(d, s):
+        n = size * s
+        a = 46 if hover else 26
+        d.ellipse([0, 0, n - 1, n - 1], fill=(255, 255, 255, a))
+        d.ellipse([0, 0, n - 1, n - 1], outline=(255, 255, 255, 96 if hover else 62),
+                  width=max(1, s))
+        pad = n * 0.32
+        lw = max(1, int(round(s * 1.4)))
+        d.line([pad, pad, n - pad, n - pad], fill=(238, 244, 255, 235), width=lw)
+        d.line([n - pad, pad, pad, n - pad], fill=(238, 244, 255, 235), width=lw)
+    return _aa(size, size, paint)
+
+
 def status_pill_image(w, h, wifi_state, cloud_state, label, expanded=False):
     """右上角状态按钮：左边 WiFi 信号 = 局域网直连，右边云朵 = 云主机链路。
 
@@ -453,10 +553,21 @@ def hint_bar_image(w, h, text):
     return _aa(w, h, paint)
 
 
-def overlay_mask(w, h, alpha=95):
-    """浮层遮罩：只压暗，不重排、不替换主界面任何 items。"""
-    return ImageTk.PhotoImage(
-        Image.new('RGBA', (max(1, w), max(1, h)), (8, 14, 32, alpha)))
+def overlay_mask(w, h, alpha=95, corner_r=0):
+    """浮层遮罩：只压暗，不重排、不替换主界面任何 items。
+
+    corner_r > 0 时四角保持色键色，否则遮罩会把无边框窗口的透明圆角填成方块。
+    """
+    img = Image.new('RGBA', (max(1, w), max(1, h)), (8, 14, 32, alpha))
+    if corner_r and corner_r > 1:
+        s = 4
+        bw, bh = max(1, w * s), max(1, h * s)
+        mask = Image.new('L', (bw, bh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [0, 0, bw - 1, bh - 1], radius=corner_r * s, fill=255)
+        mask = mask.resize((w, h), Image.Resampling.LANCZOS)
+        img = Image.composite(img, Image.new('RGBA', (w, h), KEY_RGB + (255,)), mask)
+    return ImageTk.PhotoImage(img)
 
 
 def qr_overlay_card(w, h, qr_src, title, lines, foot):
@@ -1117,6 +1228,16 @@ class App:
         self.root.minsize(WIN_MIN_W, WIN_MIN_H)   # 允许自由缩放
         self.root.iconbitmap(ICON)
         _set_hd_window_icons(self.root, ICON)   # 任务栏用原始像素，不让系统把 16px 拉大
+        if FRAMELESS:
+            # 无边框 + 色键透明：圆角由画布自己画，不再用 SetWindowRgn
+            self.root.configure(bg=KEY_HEX)
+            try:
+                self.root.wm_attributes('-transparentcolor', KEY_HEX)
+            except Exception:
+                pass
+            self.root.overrideredirect(True)
+        else:
+            self.root.after(260, lambda: _round_window(self.root))
         self.hidden = self.tray_only
         self.qr_photo = None
         self._st = {'local': None, 'pub': None}
@@ -1139,6 +1260,8 @@ class App:
         self.root.after(120, self._bind_zoom)
         self.root.after(700, self._watch_size)   # 尺寸看门狗，防止漏发 Configure 导致半屏
         self.root.update_idletasks()
+        if FRAMELESS:
+            _apply_frameless_style(self.root)   # 无边框窗口也要有任务栏按钮
         # 托盘
         hwnd = int(self.root.frame(), 16)
         self.tray = TrayIcon(hwnd, self.restore, self.show_tray_menu, on_files=self.on_files_dropped)
@@ -1265,6 +1388,87 @@ class App:
         self.root.update_idletasks()
         self._draw_canvas()
         self.root.after_idle(self._draw_canvas)
+        if FRAMELESS:
+            self._bind_chrome()
+
+    # ---------- 无边框窗口：拖动 / 缩放 / 光标 ----------
+    def _resize_zone(self, x, y):
+        c = self.canvas
+        cw, ch = c.winfo_width(), c.winfo_height()
+        m = max(5, int(round(7 * _UI_SCALE)))
+        z = ''
+        if y <= m:
+            z += 'n'
+        elif y >= ch - m:
+            z += 's'
+        if x <= m:
+            z += 'w'
+        elif x >= cw - m:
+            z += 'e'
+        return z
+
+    _ZONE_CURSOR = {'n': 'sb_v_double_arrow', 's': 'sb_v_double_arrow',
+                    'e': 'sb_h_double_arrow', 'w': 'sb_h_double_arrow',
+                    'ne': 'size_ne_sw', 'sw': 'size_ne_sw',
+                    'nw': 'size_nw_se', 'se': 'size_nw_se'}
+
+    def _bind_chrome(self):
+        c = self.canvas
+        self._wdrag = None
+
+        def zone_at(e):
+            return self._resize_zone(e.x, e.y)
+
+        def on_press(e):
+            z = zone_at(e)
+            if z:
+                self._wdrag = ('size', z, e.x_root, e.y_root,
+                               self.root.winfo_x(), self.root.winfo_y(),
+                               self.root.winfo_width(), self.root.winfo_height())
+                return
+            # 标题区（Logo/标题所在的一条）可拖动窗口；状态按钮/收起钮所在右侧不拖
+            fr = self._frame
+            if fr:
+                ox, oy, W = fr[0], fr[1], fr[2]
+                if e.y <= oy + _px(86) and e.x <= ox + _px(250):
+                    self._wdrag = ('move', '', e.x_root, e.y_root,
+                                   self.root.winfo_x(), self.root.winfo_y(), 0, 0)
+
+        def on_motion(e):
+            if not self._wdrag:
+                z = zone_at(e)
+                c.config(cursor=self._ZONE_CURSOR.get(z, ''))
+                return
+            kind, zone, sx, sy, x0, y0, w0, h0 = self._wdrag
+            dx, dy = e.x_root - sx, e.y_root - sy
+            if kind == 'move':
+                self.root.geometry('+%d+%d' % (x0 + dx, y0 + dy))
+                return
+            x, y, w, h = x0, y0, w0, h0
+            if 'e' in zone:
+                w = w0 + dx
+            if 's' in zone:
+                h = h0 + dy
+            if 'w' in zone:
+                w = w0 - dx
+            if 'n' in zone:
+                h = h0 - dy
+            w = max(WIN_MIN_W, w)
+            h = max(WIN_MIN_H, h)
+            if 'w' in zone:
+                x = x0 + w0 - w
+            if 'n' in zone:
+                y = y0 + h0 - h
+            self.root.geometry('%dx%d+%d+%d' % (w, h, x, y))
+
+        def on_release(e):
+            self._wdrag = None
+            c.config(cursor='')
+
+        c.bind('<Button-1>', on_press, add='+')
+        c.bind('<B1-Motion>', on_motion, add='+')
+        c.bind('<ButtonRelease-1>', on_release, add='+')
+        c.bind('<Motion>', on_motion, add='+')
 
     def _qr_photo(self):
         size = _px(176)
@@ -1282,14 +1486,15 @@ class App:
             ch = _DESIGN_H
         # 记下这一帧是按什么尺寸画的，尺寸看门狗据此判断要不要补画
         self._drawn_for = (c.winfo_width(), c.winfo_height())
-        # 主界面恒为「在线设备页」，固定 748 高度，缩放与居中永远一致。
-        # 二维码是叠在它上层的浮层，不再是第二个页面，开合不会让背景重排。
-        need_h = 748
+        # 主界面恒为「在线设备页」。v4.2：按钮组贴底、设备网格吃掉中间所有空间，
+        # 所以设计高度不再写死 748，而是按窗口实际高度算 —— 窗口里不会再出现空带。
+        min_h = 560
         # 等比取小：内容永远完整、不变形；窗口几何完全交给用户控制，绝不回写
-        scale = min(cw / float(_DESIGN_W), ch / float(need_h))
-        _UI_SCALE = max(0.7, min(2.6, scale))
-        W, H = _px(470), _px(need_h)
-        ox, oy = (cw - W) // 2, (ch - H) // 2
+        scale = min(cw / float(_DESIGN_W), ch / float(min_h))
+        _UI_SCALE = max(0.55, min(2.6, scale))
+        W = _px(470)
+        H = max(_px(min_h), int(ch / _UI_SCALE))
+        ox, oy = (cw - W) // 2, 0
         self._frame = (ox, oy, W, H, cw, ch)
         c.delete('all')
         self._imgs = []
@@ -1299,36 +1504,50 @@ class App:
             self._imgs.append(img)
             return img
 
-        bg = keep(aurora_background(cw, ch))
+        bg = keep(aurora_background(cw, ch, corner_r=_px(CORNER_PX) if FRAMELESS else 0))
         c.create_image(0, 0, image=bg, anchor='nw')
 
-        mark = keep(brand_mark_image(_px(40)))
-        c.create_image(ox + _px(18), oy + _px(16), image=mark, anchor='nw')
-        head = keep(header_overlay(W, '帮帮豆包', '电脑端 · 一起帮版'))
-        c.create_image(ox, oy + _px(4), image=head, anchor='nw')
+        mark = keep(brand_mark_image(_px(56)))
+        c.create_image(ox + _px(16), oy + _px(12), image=mark, anchor='nw')
+        devs_n = len(getattr(self, '_devices', []) or [])
+        sub = '电脑端 · 一起帮版' if not devs_n else '电脑端 · 一起帮版 · %d 台在线' % devs_n
+        head = keep(header_overlay(W, '帮帮豆包', sub))
+        c.create_image(ox, oy + _px(2), image=head, anchor='nw')
         # 状态按钮：WiFi 信号 + 云朵，各自反映一条链路；点它才弹二维码浮层
         wifi, cloud, label = self._link_states()
         pw, ph = self._pill_size()
         pill = keep(status_pill_image(pw, ph, wifi, cloud, label,
                                       expanded=self.qr_overlay))
         self._pill_photo = pill
-        self._pill_item = c.create_image(ox + W - pw - _px(20), oy + _px(21),
+        pill_gap = _px(52) if FRAMELESS else _px(20)   # 无边框时给收起按钮让位
+        self._pill_item = c.create_image(ox + W - pw - pill_gap, oy + _px(18),
                                          image=pill, anchor='nw')
         c.tag_bind(self._pill_item, '<Button-1>', lambda e: self.toggle_qr_overlay())
         c.tag_bind(self._pill_item, '<Enter>', lambda e: c.config(cursor='hand2'))
         c.tag_bind(self._pill_item, '<Leave>', lambda e: c.config(cursor=''))
 
-        # 在线设备页（主界面）：标题条不绑定任何点击，避免误触弹出二维码
-        self._card_top = oy + _px(72)
-        bar = keep(collapsed_bar_image(_px(438), _px(34),
-                                       len(getattr(self, '_devices', []) or [])))
-        self._card_item = c.create_image(ox + _px(4), self._card_top,
-                                         image=bar, anchor='nw')
-        self._draw_device_grid(c, ox, oy, keep)
+        if FRAMELESS:
+            # 自绘「收起」按钮（原来的系统 ✕ 随标题栏一起去掉了）
+            bs = _px(28)
+            self._close_photo = keep(chrome_btn_image(bs))
+            self._close_photo_hi = keep(chrome_btn_image(bs, hover=True))
+            self._close_item = c.create_image(ox + W - bs - _px(12), oy + _px(19),
+                                              image=self._close_photo, anchor='nw')
+            c.tag_bind(self._close_item, '<Button-1>', lambda e: self.minimize_to_tray())
+            c.tag_bind(self._close_item, '<Enter>',
+                       lambda e: (c.itemconfig(self._close_item, image=self._close_photo_hi),
+                                  c.config(cursor='hand2')))
+            c.tag_bind(self._close_item, '<Leave>',
+                       lambda e: (c.itemconfig(self._close_item, image=self._close_photo),
+                                  c.config(cursor='')))
 
-        # 按钮区比例（v4.0）：主按钮 58 高、次按钮 56 高，圆角 0.30h，
-        # 行/列间距统一 12，主→次 16，底部留白 70（原来是 46 高、整条胶囊、底留 102）
-        btn_y = _px(480)
+        # v4.2：按钮组贴底（主 58 + 16 + 56 + 12 + 56 = 198，底部留 36），
+        # 设备网格吃掉头部与按钮之间全部剩余空间，窗口里不再出现空带。
+        btn_y = int(round(ch - _px(36 + 198)))
+
+        # v4.1：去掉「在线设备」标题条（台数已并进副标题），整块空间还给设备网格
+        self._draw_device_grid(c, ox, oy, keep,
+                               area_top=oy + _px(100), area_bot=btn_y - _px(10))
 
         main_label = '■  一键停止服务' if not self._service_paused else '一键开启服务'
         self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(58),
@@ -1358,7 +1577,7 @@ class App:
 
     # ---------- 一起帮版：双链路状态 / 二维码浮层 ----------
     def _pill_size(self):
-        return (_px(176), _px(30))
+        return (_px(152), _px(26))
 
     def _link_states(self):
         """返回 (WiFi 状态, 云状态, 总文字)。
@@ -1452,7 +1671,7 @@ class App:
             c.delete('qr_overlay')
         except Exception:
             pass
-        mask = overlay_mask(cw, ch)
+        mask = overlay_mask(cw, ch, corner_r=_px(CORNER_PX) if FRAMELESS else 0)
         card_w, card_h = _px(330), _px(400)
         card = qr_overlay_card(
             card_w, card_h, self._qr_src, '扫码配对',
@@ -1467,7 +1686,7 @@ class App:
         c.tag_bind('qr_overlay', '<Leave>', lambda e: c.config(cursor=''))
         c.tag_raise('qr_overlay')
 
-    def _draw_device_grid(self, c, ox, oy, keep):
+    def _draw_device_grid(self, c, ox, oy, keep, area_top=None, area_bot=None):
         """在线设备网格：按数量自适应列数与图标大小，整体水平/垂直居中。"""
         self._device_hits = []
         devs = [dict(d) for d in (getattr(self, '_devices', []) or [])][:7]
@@ -1478,22 +1697,27 @@ class App:
         n = len(chips)
         # 设备少 → 少列大图标；设备多 → 多列小图标（图标内部按比例绘制）
         if n <= 1:
-            cols, k = 1, 1.85
+            cols, k = 1, 2.05
         elif n <= 2:
-            cols, k = 2, 1.55
+            cols, k = 2, 1.60
         elif n <= 4:
-            cols, k = 2, 1.30
+            cols, k = 2, 1.40
         elif n <= 6:
-            cols, k = 3, 1.05
+            cols, k = 3, 1.12
         else:
-            cols, k = 4, 0.92
-        w, h = int(_px(100) * k), int(_px(68) * k)
+            cols, k = 4, 0.96
+        # v4.1 瘦身：卡片改竖长比例（96×84），比原来的 100×68 更窄更挺，
+        # 内部留白同步收紧，同样的面积能放下更大的图标与名字。
+        w, h = int(_px(96) * k), int(_px(84) * k)
         gx, gy = _px(14), _px(12)
         rows = (n + cols - 1) // cols
         total_w = cols * w + (cols - 1) * gx
         total_h = rows * h + (rows - 1) * gy
-        # 可用区域：标题条下方到按钮区上方，网格 + 提示整体垂直居中
-        area_top, area_bot = oy + _px(120), oy + _px(440)
+        # 可用区域：副标题下方到按钮区上方，网格 + 提示整体垂直居中
+        if area_top is None:
+            area_top = oy + _px(104)
+        if area_bot is None:
+            area_bot = oy + _px(492)
         hint_h = _px(46) if n <= 4 else 0
         y0 = area_top + max(0, (area_bot - area_top - total_h - hint_h) // 2)
         x0 = ox + (_px(470) - total_w) // 2
@@ -1733,6 +1957,8 @@ class App:
         self._in_zoom = True
         try:
             self._draw_canvas()
+            if not FRAMELESS:
+                _round_window(self.root)     # 尺寸变了圆角区域要跟着重裁
         finally:
             self._in_zoom = False
 
