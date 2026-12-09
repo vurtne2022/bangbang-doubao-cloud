@@ -121,6 +121,9 @@ def header_overlay(w, title, sub):
 def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False,
               lan_text='', lan_color='#75849f', badge=None):
     pad = _px(12)
+    # 默认值在外层算好，paint 里只读；若在闭包内写 badge = badge or ...，
+    # Python 会把它当成 paint 的局部变量，读取时抛 UnboundLocalError。
+    badge = badge or ('局域网版' if is_lan else '云主机版')
     def paint(d, s):
         _rrect(d, [pad, pad + _px(7), pad + w, pad + h + _px(7)], _px(20), s, fill=(16, 36, 86, 46))
         _rrect(d, [pad, pad, pad + w, pad + h], _px(20), s,
@@ -130,7 +133,6 @@ def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=Fal
                     fill=(59, 102, 230, 255))
         d.text(((ox + _px(12)) * s, oy * s), '连接手机',
                font=_font(16, True, s), fill=(19, 33, 61, 255))
-        badge = badge or ('局域网版' if is_lan else '云主机版')
         bf = _font(12, False, s)
         bb = d.textbbox((0, 0), badge, font=bf)
         d.text(((pad + w - _px(16)) * s - (bb[2] - bb[0]), (oy + _px(3)) * s),
@@ -1471,7 +1473,8 @@ class App:
             c.itemconfig(self._pill_item, image=new_pill)
         stext, scolor = self._status_info()
         new_card = info_card(_px(438), _px(174), stext, scolor, self._is_lan(), SERVER_URL, TOKEN,
-                             getattr(self, 'addr_visible', False), *self._lan_args())
+                             getattr(self, 'addr_visible', False), *self._lan_args(),
+                             badge='一起帮版')
         self._imgs.append(new_card)
         if hasattr(self, '_card_item'):
             c.itemconfig(self._card_item, image=new_card)
