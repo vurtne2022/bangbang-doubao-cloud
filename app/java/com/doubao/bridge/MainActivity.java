@@ -136,6 +136,31 @@ public class MainActivity extends Activity {
         public void downloadTo(String url, String name, String subdir) {
             doDownload(url, name, subdir);
         }
+
+        /** 打开系统「下载」页面，里面就是 helpdoubao 接收文件夹。 */
+        @JavascriptInterface
+        public void openRecvFolder() {
+            try {
+                Intent it = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it);
+            } catch (Exception e) {
+                Log.e("DBBRIDGE", "open downloads failed: " + e.getMessage());
+                Toast.makeText(MainActivity.this,
+                        "请打开「文件管理 → 下载 → helpdoubao」", Toast.LENGTH_LONG).show();
+            }
+        }
+
+        /** 返回接收目录在手机上的真实绝对路径，供界面显示。 */
+        @JavascriptInterface
+        public String getRecvPath() {
+            try {
+                return Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS).getAbsolutePath() + "/helpdoubao/";
+            } catch (Exception e) {
+                return "Download/helpdoubao/";
+            }
+        }
     }
 
     private void doDownload(String url, String name, String subdir) {
@@ -148,7 +173,8 @@ public class MainActivity extends Activity {
                     ? fn : (subdir.replace("/", "_").replace("\\", "_") + "/" + fn);
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
             req.setTitle(fn);
-            req.setDescription("帮帮豆包 · " + fn);
+            // 通知栏里直接写明落地目录，避免「发完找不到存哪了」
+            req.setDescription("帮帮豆包 · 保存到 Download/helpdoubao/ · " + fn);
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, rel);
             // 允许移动网络下载（局域网/公网都可能走数据网络）

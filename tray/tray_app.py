@@ -1533,7 +1533,7 @@ class App:
                     os.unlink(p)
                 except Exception:
                     pass
-        msg = '已发给 %s：%d 个文件' % (target['name'], ok)
+        msg = '已发给 %s：%d 个文件 → 手机 Download/helpdoubao' % (target['name'], ok)
         if fail:
             msg += '（%d 个失败：%s）' % (len(fail), fail[0])
         self._notify_msg = msg
@@ -1834,7 +1834,7 @@ class App:
                         os.unlink(p)
                     except Exception:
                         pass
-        msg = '已加入 %d 个文件，手机将自动收到' % ok
+        msg = '已加入 %d 个文件，手机自动收到 → Download/helpdoubao' % ok
         if fail:
             msg += '（%d 个失败：%s）' % (len(fail), fail[0][:40])
         self._notify_msg = msg

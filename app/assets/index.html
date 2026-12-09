@@ -136,6 +136,16 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:5px}
 @keyframes sp{to{transform:rotate(360deg)}}
 .note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:8px}
+/* 接收目录路径条：让「文件到哪去了」一眼可见 */
+.path-box{margin-top:10px;padding:10px 12px;border-radius:14px;background:var(--brand-soft);
+  border:1px solid rgba(59,102,230,.20);display:flex;align-items:center;gap:10px}
+.path-box .pico{width:32px;height:32px;border-radius:11px;background:rgba(255,255,255,.86);color:var(--brand);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.path-box .pico svg{width:18px;height:18px}
+.path-box .ptext{flex:1;min-width:0}
+.path-box .plabel{font-size:10.5px;color:var(--muted);line-height:1.4}
+.path-box .pval{font-size:12.5px;font-weight:700;color:var(--ink);word-break:break-all;margin-top:3px;line-height:1.4}
+.path-box button{padding:7px 12px;font-size:11.5px;white-space:nowrap;flex:none;margin:0}
 .confirm-box{background:rgba(255,244,224,.7);border:1px solid rgba(255,216,168,.7);border-radius:12px;padding:12px;margin-top:10px;font-size:13px;line-height:1.6}
 .dialog-text{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.75;max-height:70vh;overflow:auto;
   background:rgba(255,255,255,.7);border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -358,7 +368,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     <div id="tab-transfer" class="hidden">
       <section class="card au-glass" id="devShareCard">
         <h2><span class="bar"></span>设备之间互传</h2>
-        <div class="note" style="margin-top:0">点设备图标 → 选文件（可多选）→ 自动发送。手机存到 helpdoubao，电脑存到电脑版设定的接收文件夹。</div>
+        <div class="note" style="margin-top:0">点设备图标 → 选文件（可多选）→ 自动发送。对方手机<b>自动存到「手机存储/Download/helpdoubao/」</b>，电脑存到电脑版设定的接收文件夹。</div>
         <div id="devGrid" class="dev-grid"><div class="empty">正在查找设备…</div></div>
         <input type="file" id="devFiles" multiple style="display:none">
         <div class="picked" id="devPicked"></div>
@@ -366,13 +376,21 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       </section>
       <section class="card au-glass">
         <h2><span class="bar"></span>我收到的文件</h2>
-        <div id="devInbox"><div class="empty">暂无文件</div></div>
+        <div class="path-box">
+          <span class="pico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg></span>
+          <div class="ptext">
+            <div class="plabel">电脑 / 其他手机发来的文件，自动保存到这里</div>
+            <div class="pval" id="recvPathVal">手机存储 / Download / helpdoubao /</div>
+          </div>
+          <button class="ghost" id="btnOpenRecv" type="button">打开</button>
+        </div>
+        <div id="devInbox"><div class="empty">暂无待收文件 · 收到的会自动存到上面的目录</div></div>
         <button class="primary" id="btnRefreshInbox" style="width:100%;margin-top:10px">刷新收件箱</button>
-        <div class="note">点「收下」下载到手机，收完自动从列表移除。每 10~20 秒自动刷新一次。</div>
+        <div class="note">文件到达后<b>自动下载，无需点「收下」</b>，下载完成会在通知栏提示。若自动下载失败，可点「收下」重试。</div>
       </section>
       <section class="card au-glass">
         <h2><span class="bar"></span>电脑 → 手机（取文件）</h2>
-        <div class="note" style="margin-top:0">电脑端放进去的文件都在这里。点「下载」即可存到手机。</div>
+        <div class="note" style="margin-top:0">电脑端放进去的文件都在这里。点「下载」即存到 <b>手机存储/Download/helpdoubao/</b>。</div>
         <div id="transferList"><div class="empty">连接后显示文件</div></div>
         <button class="primary btn-with-icon" id="btnRefreshTransfer" style="margin-top:10px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/></svg>刷新电脑文件列表</button>
       </section>
@@ -642,15 +660,19 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   function setDot(on){var d=$('dot');d.className='dot '+(on?'on':'off');}
   function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 
-  // 统一下载：APP 内走 Native.download（DownloadManager），浏览器预览走 <a download>
-  function downloadFile(dlUrl,name,subdir){
+  // 一起帮版：所有「发到手机」的文件统一落到这个固定目录（之前约定的 helpdoubao）
+  var RECV_DIR='helpdoubao';
+  var RECV_LABEL='手机存储/Download/helpdoubao/';
+  // 统一下载：APP 内走 Native.downloadTo（DownloadManager），浏览器预览走 <a download>
+  // quiet=true 用于批量自动接收，避免每个文件都弹一次 toast
+  function downloadFile(dlUrl,name,subdir,quiet){
     try{
       if(window.Native&&typeof Native.downloadTo==='function'){
         Native.downloadTo(dlUrl,name,subdir||'');
-        toast('已开始下载：'+name);return;
+        if(!quiet)toast('已开始下载：'+name);return;
       }
       if(window.Native&&typeof Native.download==='function'){
-        Native.download(dlUrl,name);toast('已开始下载：'+name);return;
+        Native.download(dlUrl,name);if(!quiet)toast('已开始下载：'+name);return;
       }
     }catch(e){}
     var a=document.createElement('a');a.href=dlUrl;a.download=name;
@@ -671,11 +693,11 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         if(autoSeen[key])return;
         autoSeen[key]=1;changed=true;
         var dl=url('/api/download?scope=auto&path='+encodeURIComponent(it.name));
-        Native.downloadTo(dl,it.name,'helpdoubao');
+        downloadFile(dl,it.name,RECV_DIR,true);
       });
       if(changed){
         try{localStorage.setItem('db_auto_seen',JSON.stringify(autoSeen));}catch(e){}
-        toast('已自动接收 '+items.length+' 个电脑文件 → Download/helpdoubao');
+        toast('已自动接收 '+items.length+' 个电脑文件 → '+RECV_LABEL);
       }
     }).catch(function(){});
   }
@@ -1135,7 +1157,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   function viewFile(rel){
     var ext=rel.split('.').pop().toLowerCase();
     var binary=['png','jpg','jpeg','gif','webp','pdf','apk','zip'].indexOf(ext)>=0;
-    if(binary){downloadFile(url('/api/download?scope='+scope+'&path='+encodeURIComponent(rel)),rel.split('/').pop(),'helpdoubao');return;}
+    if(binary){downloadFile(url('/api/download?scope='+scope+'&path='+encodeURIComponent(rel)),rel.split('/').pop(),RECV_DIR);return;}
     toast('读取中…');
     api('/api/file?scope='+scope+'&path='+encodeURIComponent(rel)).then(function(j){
       var overlay=document.createElement('div');
@@ -1309,6 +1331,34 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   var DEV_RELAY_MAX=1024*1024;
   var devId='',devName='',devList=[],devTarget='',devFiles=[];
   var devTimer=null,devBusy=false,devInboxBusy=false,devInboxLast=-1,devSendBusy=false;
+  // 定向投递自动接收：按文件 id 去重，避免重复下载 / 重复确认
+  var devAutoSeen={};
+  try{devAutoSeen=JSON.parse(localStorage.getItem('db_dev_auto_seen')||'{}');}catch(e){devAutoSeen={};}
+  function devSaveSeen(){
+    try{
+      var ks=Object.keys(devAutoSeen);
+      if(ks.length>300)ks.slice(0,ks.length-300).forEach(function(k){delete devAutoSeen[k];});
+      localStorage.setItem('db_dev_auto_seen',JSON.stringify(devAutoSeen));
+    }catch(e){}
+  }
+  function devAutoReceive(items){
+    if(!items.length||!isNative())return;   // 浏览器预览不自动下载，避免误触发
+    var ids=[];
+    items.forEach(function(it){
+      if(!it||!it.id||devAutoSeen[it.id])return;
+      try{
+        downloadFile(url('/api/device/file?id='+encodeURIComponent(it.id)+
+          '&deviceId='+encodeURIComponent(devId)),it.name,RECV_DIR,true);
+        devAutoSeen[it.id]=1;
+        ids.push(it.id);
+      }catch(e){}
+    });
+    if(!ids.length)return;
+    devSaveSeen();
+    api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:ids}})
+      .then(function(){setTimeout(devPollInbox,800);}).catch(function(){});
+    toast('已自动收下 '+ids.length+' 个文件 → '+RECV_LABEL);
+  }
 
   function guessModel(){
     var ua=navigator.userAgent||'';
@@ -1405,14 +1455,16 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     api('/api/device/inbox?deviceId='+encodeURIComponent(devId)).then(function(j){
       devInboxBusy=false;
       var items=j.items||[];
-      if(devInboxLast>=0&&items.length>devInboxLast)toast('收到 '+(items.length-devInboxLast)+' 个新文件');
+      if(devInboxLast>=0&&items.length>devInboxLast&&!isNative())
+        toast('收到 '+(items.length-devInboxLast)+' 个新文件');
       devInboxLast=items.length;
+      devAutoReceive(items);          // 自动下载到固定目录 + 自动确认，无需点「收下」
       renderDevInbox(items);
     }).catch(function(){devInboxBusy=false;});
   }
   function renderDevInbox(items){
     var box=$('devInbox');if(!box)return;
-    if(!items.length){box.innerHTML='<div class="empty">暂无文件</div>';return;}
+    if(!items.length){box.innerHTML='<div class="empty">暂无待收文件 · 收到的会自动存到上面的目录</div>';return;}
     var html='';
     items.forEach(function(it){
       var size=it.size>1048576?(it.size/1048576).toFixed(1)+'MB':(it.size/1024).toFixed(0)+'KB';
@@ -1424,10 +1476,10 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     box.querySelectorAll('[data-rec]').forEach(function(b){
       b.onclick=function(){
         var id=b.getAttribute('data-rec'),nm=b.getAttribute('data-name');
-        downloadFile(url('/api/device/file?id='+encodeURIComponent(id)+'&deviceId='+encodeURIComponent(devId)),nm,'helpdoubao');
+        devAutoSeen[id]=1;devSaveSeen();
+        downloadFile(url('/api/device/file?id='+encodeURIComponent(id)+'&deviceId='+encodeURIComponent(devId)),nm,RECV_DIR);
         api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:[id]}})
           .then(function(){setTimeout(devPollInbox,700);}).catch(function(){});
-        toast('已开始下载：'+nm);
       };
     });
   }
@@ -1516,6 +1568,23 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     next(0);
   }
   $('btnRefreshInbox').onclick=devPollInbox;
+  // 一键打开接收目录：跳到系统「下载」，里面就是 helpdoubao 文件夹
+  $('btnOpenRecv').onclick=function(){
+    var opened=false;
+    try{
+      if(window.Native&&typeof Native.openRecvFolder==='function'){
+        Native.openRecvFolder();opened=true;
+      }
+    }catch(e){}
+    if(!opened)toast('文件在：'+RECV_LABEL);
+  };
+  // 把手机上的真实绝对路径写出来，方便用文件管理器直接定位
+  try{
+    if(window.Native&&typeof Native.getRecvPath==='function'){
+      var rp=Native.getRecvPath();
+      if(rp&&rp.length>4)$('recvPathVal').textContent=rp;
+    }
+  }catch(e){}
 
   // ---- tab ----
   // ---- 文件互传 ----
@@ -1536,7 +1605,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       $('transferList').querySelectorAll('[data-dl]').forEach(function(b){
         b.onclick=function(){
           var nm=b.getAttribute('data-dl');
-          downloadFile(url('/api/download?scope=transfer&path='+encodeURIComponent(nm)),nm,'helpdoubao');
+          downloadFile(url('/api/download?scope=transfer&path='+encodeURIComponent(nm)),nm,RECV_DIR);
         };
       });
     }).catch(function(e){$('transferList').innerHTML='<div class="empty">'+esc(e.message)+'</div>';});
