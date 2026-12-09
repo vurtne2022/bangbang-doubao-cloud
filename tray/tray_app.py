@@ -35,6 +35,41 @@ def _enable_dpi_awareness():
 _enable_dpi_awareness()
 
 
+def _set_hd_window_icons(root, path):
+    """把高分辨率图标直接交给窗口，别再让系统把小图拉大。
+
+    tk 的 iconbitmap 只给窗口一枚 16px 的 HICON，任务栏按 24 CSS px（200% 屏 = 48 物理像素）
+    去取，只能把 16px 拉伸 3 倍 —— 这就是任务栏图标糊的真正原因，跟原图是否照片无关。
+    这里按当前 DPI 直接从 ico 里取「任务栏档」和「Alt+Tab 档」，WM_SETICON 换上。
+    """
+    try:
+        u = ctypes.windll.user32
+        u.GetAncestor.argtypes = [w.HWND, ctypes.c_uint]
+        u.GetAncestor.restype = w.HWND
+        u.LoadImageW.argtypes = [w.HINSTANCE, w.LPCWSTR, ctypes.c_uint,
+                                 ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.LoadImageW.restype = w.HANDLE
+        u.SendMessageW.argtypes = [w.HWND, ctypes.c_uint, w.WPARAM, w.LPARAM]
+        u.SendMessageW.restype = w.LPARAM
+        try:
+            dpi = u.GetDpiForSystem()
+        except Exception:
+            hdc = u.GetDC(None)
+            dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)   # LOGPIXELSX
+            u.ReleaseDC(None, hdc)
+        sc = (dpi or 96) / 96.0
+        small = max(16, int(round(24 * sc)))    # 任务栏按钮
+        big = max(small, int(round(32 * sc)))   # Alt+Tab / 窗口缩略图
+        root.update_idletasks()
+        hwnd = u.GetAncestor(root.winfo_id(), 2) or root.winfo_id()   # GA_ROOT
+        for flag, px in ((0, small), (1, big)):     # ICON_SMALL / ICON_BIG
+            h = u.LoadImageW(None, path, 1, px, px, 0x00000010)   # IMAGE_ICON|LR_LOADFROMFILE
+            if h:
+                u.SendMessageW(hwnd, 0x0080, flag, h)             # WM_SETICON
+    except Exception:
+        pass
+
+
 # ============================================================
 # Aurora Glass 视觉引擎（与手机端「弥散冰玻」同风格）
 # 所有圆角/文字统一 3x 超采样后 LANCZOS 缩回，消除锯齿与发虚。
@@ -1081,6 +1116,7 @@ class App:
         self.root.resizable(True, True)    # 双向自由拉伸，内容等比居中自适应
         self.root.minsize(WIN_MIN_W, WIN_MIN_H)   # 允许自由缩放
         self.root.iconbitmap(ICON)
+        _set_hd_window_icons(self.root, ICON)   # 任务栏用原始像素，不让系统把 16px 拉大
         self.hidden = self.tray_only
         self.qr_photo = None
         self._st = {'local': None, 'pub': None}
