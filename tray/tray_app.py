@@ -244,7 +244,7 @@ def collapsed_bar_image(w, h, count):
         d.text((_px(26) * s, _px(9) * s), '在线设备 · 一起帮版',
                font=_font(14, True, s), fill=(19, 33, 61, 255))
         f = _font(12, False, s)
-        txt = '%d 台在线 · 右上角「已连接」看说明' % count
+        txt = '%d 台在线 · 点右上角状态按钮看说明' % count
         bb = d.textbbox((0, 0), txt, font=f)
         d.text(((w - _px(14)) * s - (bb[2] - bb[0]), _px(11) * s), txt,
                font=f, fill=(47, 102, 214, 255))
@@ -1193,9 +1193,9 @@ class App:
             c.tag_bind(item, '<Leave>', lambda e: c.config(cursor=''))
             self._device_hits.append((x, y, x + w, y + h, d['id'], d['name']))
         if len(chips) <= 4:
-            hint = ('暂无手机连接 · 用 APP 扫码配对后这里会自动出现设备'
+            hint = ('暂无手机连接 · 装 APP 扫码后自动出现'
                     if not devs else
-                    '把文件拖到设备图标即可发送 · 点图标可多选文件')
+                    '拖文件到图标即可发送 · 点图标可多选')
             c.create_text(ox + _px(16), oy + _px(320),
                           text=hint, anchor='nw', fill='#4a5b7d',
                           font=('Microsoft YaHei', max(8, _px(11))))
