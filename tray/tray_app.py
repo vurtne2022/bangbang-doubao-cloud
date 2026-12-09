@@ -202,36 +202,49 @@ def pill_image(w, h, text, style='glass', hover=False):
 
 
 def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
-    """一起帮版：一个设备图标卡（手机 / 这台电脑），带在线点与设备名。"""
+    """一起帮版：设备图标卡，尺寸随在线设备数量自适应（内部按 w/h 比例绘制）。"""
+    k = h / float(max(1, _px(68)))          # 相对基准高度的倍数，与 UI 缩放无关
     def paint(d, s):
-        _rrect(d, [0, _px(4), w - 1, h + _px(4)], _px(14), s, fill=(16, 36, 86, 34))
-        _rrect(d, [0, 0, w - 1, h - 1], _px(14), s,
+        _rrect(d, [0, _px(4) * k, w - 1, h + _px(4) * k], _px(14) * k, s,
+               fill=(16, 36, 86, 34))
+        _rrect(d, [0, 0, w - 1, h - 1], _px(14) * k, s,
                fill=(255, 255, 255, 232 if hover else 198),
                outline=(255, 255, 255, 240), width=s)
-        cx = w // 2
+        cx = w / 2.0
         blue = (47, 102, 230, 255)
+        iw = min(w * 0.42, h * 0.50)        # 图标宽度随卡片等比放大
+        top = h * 0.13
+        lw = max(1, int(round(2 * k * s)))
         if is_pc:
-            d.rounded_rectangle([(cx - _px(13)) * s, _px(10) * s,
-                                 (cx + _px(13)) * s, _px(27) * s],
-                                radius=_px(3) * s, outline=blue, width=max(1, 2 * s))
-            d.rectangle([(cx - _px(5)) * s, _px(28) * s, (cx + _px(5)) * s, _px(31) * s], fill=blue)
-            d.line([(cx - _px(9)) * s, _px(32) * s, (cx + _px(9)) * s, _px(32) * s],
-                   fill=blue, width=max(1, 2 * s))
+            bw, bh = iw, iw * 0.72
+            d.rounded_rectangle([(cx - bw / 2) * s, top * s,
+                                 (cx + bw / 2) * s, (top + bh) * s],
+                                radius=_px(3) * k * s, outline=blue, width=lw)
+            d.rectangle([(cx - bw * 0.18) * s, (top + bh) * s,
+                         (cx + bw * 0.18) * s, (top + bh + iw * 0.10) * s], fill=blue)
+            d.line([(cx - bw * 0.34) * s, (top + bh + iw * 0.13) * s,
+                    (cx + bw * 0.34) * s, (top + bh + iw * 0.13) * s],
+                   fill=blue, width=lw)
         else:
-            d.rounded_rectangle([(cx - _px(9)) * s, _px(8) * s,
-                                 (cx + _px(9)) * s, _px(33) * s],
-                                radius=_px(4) * s, outline=blue, width=max(1, 2 * s))
-            d.line([(cx - _px(3)) * s, _px(12) * s, (cx + _px(3)) * s, _px(12) * s],
+            pw, ph = iw * 0.62, iw * 1.25
+            d.rounded_rectangle([(cx - pw / 2) * s, top * s,
+                                 (cx + pw / 2) * s, (top + ph) * s],
+                                radius=_px(4) * k * s, outline=blue, width=lw)
+            d.line([(cx - pw * 0.22) * s, (top + ph * 0.14) * s,
+                    (cx + pw * 0.22) * s, (top + ph * 0.14) * s],
                    fill=blue, width=max(1, s))
-            d.ellipse([(cx - _px(2)) * s, _px(28) * s, (cx + _px(2)) * s, _px(31) * s], fill=blue)
+            d.ellipse([(cx - pw * 0.10) * s, (top + ph * 0.84) * s,
+                       (cx + pw * 0.10) * s, (top + ph * 0.94) * s], fill=blue)
         dot = (47, 176, 106, 255) if online else (150, 158, 175, 255)
-        d.ellipse([(w - _px(15)) * s, _px(9) * s, (w - _px(9)) * s, _px(15) * s], fill=dot)
-        f = _font(11, True, s)
+        dr = max(2.5, iw * 0.075)
+        d.ellipse([(w - iw * 0.28) * s, (h * 0.10) * s,
+                   (w - iw * 0.28 + dr * 2) * s, (h * 0.10 + dr * 2) * s], fill=dot)
+        f = _font(max(9, min(20, int(11 * k))), True, s)
         label = name if len(name) <= 7 else name[:6] + '…'
         bb = d.textbbox((0, 0), label, font=f)
-        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], _px(42) * s),
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], (h * 0.70) * s),
                label, font=f, fill=(19, 33, 61, 255))
-    return _aa(w, h + _px(8), paint)
+    return _aa(w, h + _px(8) * k, paint)
 
 
 def collapsed_bar_image(w, h, count):
@@ -1143,15 +1156,16 @@ class App:
                          'navy' if not self._service_paused else 'green')
         gy = btn_y + _px(58)
         auto_on = is_autostart_enabled()
+        # 一起帮版：下方工具栏统一白底蓝字细边框（与「显示配对说明」一致）
         items = [
-            ('复制配对信息', self.copy_pair, 'accent'),
+            ('复制配对信息', self.copy_pair, 'glass'),
             ('打开服务状态页', self.open_status, 'glass'),
-            ('打开互传文件夹', self.open_transfer, 'green'),
-            ('设置接收文件夹', self.set_transfer_dir, 'purple'),
+            ('打开互传文件夹', self.open_transfer, 'glass'),
+            ('设置接收文件夹', self.set_transfer_dir, 'glass'),
             ('显示配对说明' if collapsed else '收起说明 · 显示设备',
              self.toggle_collapse, 'glass'),
             ('开机自启：已开' if auto_on else '开机自启：关闭',
-             self.toggle_autostart_redraw, 'green' if auto_on else 'gray'),
+             self.toggle_autostart_redraw, 'glass'),
         ]
         for i, (label, cmd, style) in enumerate(items):
             col, row = i % 2, i // 2
@@ -1173,17 +1187,37 @@ class App:
         self._draw_canvas()
 
     def _draw_device_grid(self, c, ox, oy, keep):
-        """在折叠腾出的空间里铺设备图标；记录命中矩形供拖放落点判断。"""
+        """在线设备网格：按数量自适应列数与图标大小，整体水平/垂直居中。"""
         self._device_hits = []
         devs = [dict(d) for d in (getattr(self, '_devices', []) or [])][:7]
         chips = [{'id': d.get('id'), 'name': d.get('name') or '未命名', 'is_pc': False}
                  for d in devs]
         chips.append({'id': 'pc', 'name': '这台电脑', 'is_pc': True})
-        w, h = _px(100), _px(68)
-        gx, gy = _px(12), _px(10)
-        x0, y0 = ox + _px(16), oy + _px(150)
-        for i, d in enumerate(chips[:8]):
-            col, row = i % 4, i // 4
+        chips = chips[:8]
+        n = len(chips)
+        # 设备少 → 少列大图标；设备多 → 多列小图标（图标内部按比例绘制）
+        if n <= 1:
+            cols, k = 1, 1.85
+        elif n <= 2:
+            cols, k = 2, 1.55
+        elif n <= 4:
+            cols, k = 2, 1.30
+        elif n <= 6:
+            cols, k = 3, 1.05
+        else:
+            cols, k = 4, 0.92
+        w, h = int(_px(100) * k), int(_px(68) * k)
+        gx, gy = _px(14), _px(12)
+        rows = (n + cols - 1) // cols
+        total_w = cols * w + (cols - 1) * gx
+        total_h = rows * h + (rows - 1) * gy
+        # 可用区域：标题条下方到按钮区上方，网格 + 提示整体垂直居中
+        area_top, area_bot = oy + _px(120), oy + _px(440)
+        hint_h = _px(46) if n <= 4 else 0
+        y0 = area_top + max(0, (area_bot - area_top - total_h - hint_h) // 2)
+        x0 = ox + (_px(470) - total_w) // 2
+        for i, d in enumerate(chips):
+            col, row = i % cols, i // cols
             x = x0 + col * (w + gx)
             y = y0 + row * (h + gy)
             img = keep(device_chip_image(w, h, d['name'], is_pc=d['is_pc']))
@@ -1192,12 +1226,12 @@ class App:
             c.tag_bind(item, '<Enter>', lambda e: c.config(cursor='hand2'))
             c.tag_bind(item, '<Leave>', lambda e: c.config(cursor=''))
             self._device_hits.append((x, y, x + w, y + h, d['id'], d['name']))
-        if len(chips) <= 4:
+        if n <= 4:
             hint = ('暂无手机连接 · 装 APP 扫码后自动出现'
                     if not devs else
                     '拖文件到图标即可发送 · 点图标可多选')
-            c.create_text(ox + _px(16), oy + _px(320),
-                          text=hint, anchor='nw', fill='#4a5b7d',
+            c.create_text(ox + _px(470) // 2, y0 + total_h + _px(18),
+                          text=hint, anchor='n', fill='#4a5b7d',
                           font=('Microsoft YaHei', max(8, _px(11))))
 
     def _device_tick(self):
