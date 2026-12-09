@@ -229,6 +229,10 @@ function saveInbox(a) { fs.writeFileSync(INBOX_FILE, JSON.stringify(a, null, 2),
 const DEV_TTL_MS = 30 * 1000;            // 30 秒无心跳视为离线
 const DEV_MAX = 24;                      // 最多同时在线设备数
 const DEV_INBOX_TTL_MS = 24 * 3600 * 1000;
+// 已确认收件的文件不能立刻删：系统 DownloadManager 是异步发起 GET 的，
+// 旧逻辑在下载入队后马上 ack 并 unlink，下载器随后只能拿到 404（通知栏「下载失败」）。
+// 打标记后保留这段时间，让慢到的下载请求仍能取到文件。
+const DEV_ACK_KEEP_MS = 15 * 60 * 1000;
 const DEV_FILE_MAX = 200 * 1024 * 1024;  // 本机直连 / 托盘拖放
 const DEV_RELAY_FILE_MAX = 1024 * 1024;  // 云主机链路（body 要 base64 进数据库）
 const DEV_INBOX_FILE = path.join(__dirname, '_device_inbox.json');
@@ -272,9 +276,15 @@ function devInboxSave(a) {
   try { fs.writeFileSync(DEV_INBOX_FILE, JSON.stringify(a, null, 2), 'utf8'); } catch (_) {}
 }
 function devInboxPrune(a) {
-  const cutoff = Date.now() - DEV_INBOX_TTL_MS;
+  const now = Date.now();
+  const cutoff = now - DEV_INBOX_TTL_MS;      // 未确认：24 小时
+  const ackCutoff = now - DEV_ACK_KEEP_MS;    // 已确认：再留 15 分钟给下载器
   return a.filter((x) => {
-    if ((x.createdAt || 0) < cutoff) {
+    const expired = x.ackedAt
+      ? (x.ackedAt < ackCutoff)
+      : ((x.createdAt || 0) < cutoff);
+    // 物理文件被外部删掉的记录也没必要留着
+    if (expired || !x.path || !fs.existsSync(x.path)) {
       try { fs.unlinkSync(x.path); } catch (_) {}
       try { fs.rmdirSync(path.dirname(x.path)); } catch (_) {}
       return false;
@@ -642,7 +652,9 @@ async function handle(req, res) {
       if (!mine) return sendJSON(res, 400, { error: 'invalid deviceId' });
       const a = devInboxPrune(devInboxLoad());
       devInboxSave(a);
-      const items = a.filter((x) => x.to === mine).map((x) => ({
+      // 已确认收件（ackedAt）的不再出现在待收列表，但物理文件仍保留 DEV_ACK_KEEP_MS，
+      // 供系统下载器慢到的 GET 取用。
+      const items = a.filter((x) => x.to === mine && !x.ackedAt).map((x) => ({
         id: x.id, name: x.name, size: x.size, from: x.from,
         fromName: x.fromName, createdAt: x.createdAt,
       }));
@@ -653,7 +665,10 @@ async function handle(req, res) {
     if (p === '/api/device/file') {
       const mine = devCleanId(url.searchParams.get('deviceId'));
       const fid = String(url.searchParams.get('id') || '');
-      const rec = devInboxLoad().find((x) => x.id === fid && x.to === mine);
+      const a = devInboxPrune(devInboxLoad());
+      devInboxSave(a);
+      // 允许读「已确认但仍在保留期内」的文件：DownloadManager 的请求可能晚于 ack 到达。
+      const rec = a.find((x) => x.id === fid && x.to === mine);
       if (!rec) return sendJSON(res, 404, { error: 'file not found' });
       const full = path.resolve(rec.path);
       const root = path.resolve(DEV_INBOX_ROOT) + path.sep;
@@ -670,21 +685,32 @@ async function handle(req, res) {
       return res.end(buf);
     }
 
-    // ---- 一起帮版：确认收件（可单条 id，也可 all=true 清空我的收件箱）----
+    // ---- 一起帮版：确认收件（只打标记，不立刻删物理文件）----
+    // 旧版在这里 unlinkSync，导致系统 DownloadManager 随后的 GET 必然 404。
+    // 现在由 devInboxPrune 在 DEV_ACK_KEEP_MS 之后统一清掉文件与记录。
     if (p === '/api/device/ack' && req.method === 'POST') {
       const body = await readBody(req);
       const mine = devCleanId(body.deviceId || url.searchParams.get('deviceId'));
       if (!mine) return sendJSON(res, 400, { error: 'invalid deviceId' });
       const a = devInboxLoad();
-      const keep = [], removed = [];
+      const ids = body.ids || [];
+      let removed = 0;
       for (const x of a) {
-        const hit = x.to === mine && (body.all === true || (body.ids || []).indexOf(x.id) >= 0);
-        if (!hit) { keep.push(x); continue; }
-        try { fs.unlinkSync(x.path); } catch (_) {}
-        removed.push(x.id);
+        const hit = x.to === mine && (body.all === true || ids.indexOf(x.id) >= 0);
+        if (!hit || x.ackedAt) continue;
+        x.ackedAt = Date.now();
+        removed++;
       }
-      devInboxSave(keep);
-      return sendJSON(res, 200, { ok: true, removed: removed.length });
+      devInboxSave(a);
+      // 兼容老客户端：body.purge=true 才立即清物理文件（管理/测试用）
+      if (body.purge === true) {
+        const keep = devInboxLoad().filter((x) => x.to !== mine);
+        for (const x of a) {
+          if (x.to === mine) { try { fs.unlinkSync(x.path); } catch (_) {} }
+        }
+        devInboxSave(keep);
+      }
+      return sendJSON(res, 200, { ok: true, removed: removed, retained: true });
     }
 
     // ---- 服务状态 ----

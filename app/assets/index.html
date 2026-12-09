@@ -374,13 +374,14 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
           </div>
           <button class="ghost" id="btnOpenRecv" type="button">打开</button>
         </div>
+        <button class="ghost" id="btnRetryRecv" type="button" style="display:none;width:100%;margin-top:8px">重新接收失败的文件</button>
       </section>
       <!-- 自动接收已取代「我收到的文件」的功能区：DOM 保留供后台逻辑写入，界面隐藏 -->
       <section class="card au-glass hidden" id="recvCard">
         <h2><span class="bar"></span>我收到的文件</h2>
         <div id="devInbox"><div class="empty">暂无待收文件 · 收到的会自动存到上面的目录</div></div>
         <button class="primary" id="btnRefreshInbox" style="width:100%;margin-top:10px">刷新收件箱</button>
-        <div class="note">文件到达后<b>自动下载，无需点「收下」</b>，下载完成会在通知栏提示。若自动下载失败，可点「收下」重试。</div>
+        <div class="note">文件到达后<b>自动下载，下载成功才确认收件</b>；失败会自动重试，也可在「设备之间互传」卡片点「重新接收失败的文件」。</div>
       </section>
       <section class="card au-glass">
         <h2><span class="bar"></span>电脑 → 手机（取文件）</h2>
@@ -730,18 +731,26 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   var RECV_LABEL='手机存储/Download/helpdoubao/';
   // 统一下载：APP 内走 Native.downloadTo（DownloadManager），浏览器预览走 <a download>
   // quiet=true 用于批量自动接收，避免每个文件都弹一次 toast
-  function downloadFile(dlUrl,name,subdir,quiet){
+  // fileId 非空时走带完成回调的原生接口，返回 true 表示「下载结果会回调通知」。
+  // 关键：绝不能在这里或调用方立刻 ack —— 系统 DownloadManager 是异步发起 GET 的，
+  // 旧版下载入队后马上确认删文件，下载器只能拿到 404（通知栏「2 个任务下载失败」）。
+  function downloadFile(dlUrl,name,subdir,quiet,fileId){
     try{
+      if(fileId && window.Native && typeof Native.downloadToTracked==='function'){
+        Native.downloadToTracked(dlUrl,name,subdir||'',fileId);
+        if(!quiet)toast('已开始下载：'+name);return true;
+      }
       if(window.Native&&typeof Native.downloadTo==='function'){
         Native.downloadTo(dlUrl,name,subdir||'');
-        if(!quiet)toast('已开始下载：'+name);return;
+        if(!quiet)toast('已开始下载：'+name);return false;
       }
       if(window.Native&&typeof Native.download==='function'){
-        Native.download(dlUrl,name);if(!quiet)toast('已开始下载：'+name);return;
+        Native.download(dlUrl,name);if(!quiet)toast('已开始下载：'+name);return false;
       }
     }catch(e){}
     var a=document.createElement('a');a.href=dlUrl;a.download=name;
     document.body.appendChild(a);a.click();document.body.removeChild(a);
+    return false;
   }
 
   // 电脑端拖入窗口的文件 -> 自动静默下载到 Download/helpdoubao（无需点确认）
@@ -1416,34 +1425,87 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   var DEV_RELAY_MAX=1024*1024;
   var devId='',devName='',devList=[],devTarget='',devFiles=[];
   var devTimer=null,devBusy=false,devInboxBusy=false,devInboxLast=-1,devSendBusy=false;
-  // 定向投递自动接收：按文件 id 去重，避免重复下载 / 重复确认
-  var devAutoSeen={};
+  // 定向投递自动接收：按文件 id 去重，避免重复入队
+  var devAutoSeen={},devRetry={},devPending={};
   try{devAutoSeen=JSON.parse(localStorage.getItem('db_dev_auto_seen')||'{}');}catch(e){devAutoSeen={};}
+  // v3.9 迁移：旧版可能在下载实际失败后仍把 id 记成「已收下」，升级后清一次，
+  // 让待收队列里残留的文件重新走一遍自动接收。
+  try{
+    if(localStorage.getItem('db_recv_fix_v39')!=='1'){
+      devAutoSeen={};localStorage.removeItem('db_dev_auto_seen');
+      localStorage.setItem('db_recv_fix_v39','1');
+    }
+  }catch(e){}
   function devSaveSeen(){
     try{
-      var ks=Object.keys(devAutoSeen);
-      if(ks.length>300)ks.slice(0,ks.length-300).forEach(function(k){delete devAutoSeen[k];});
-      localStorage.setItem('db_dev_auto_seen',JSON.stringify(devAutoSeen));
+      var all=Object.keys(devAutoSeen);
+      if(all.length>300)all.slice(0,all.length-300).forEach(function(k){delete devAutoSeen[k];});
+      // 只持久化「已有明确结果」的 id；还在下载中的不落盘，
+      // 否则 APP 中途被杀后这些文件会被当成已收下、永远不再重下。
+      var out={};
+      Object.keys(devAutoSeen).forEach(function(k){if(!devPending[k])out[k]=1;});
+      localStorage.setItem('db_dev_auto_seen',JSON.stringify(out));
     }catch(e){}
   }
+  // 看门狗：系统下载广播丢失 / APP 被杀后重启时，把卡住的待收项重新放出来
+  function devRecvWatchdog(fid){
+    if(!devPending[fid])return;   // 已收到完成回调
+    delete devPending[fid];
+    delete devAutoSeen[fid];
+    devRetry[fid]=(devRetry[fid]||0)+1;
+    devSaveSeen();
+    if(devRetry[fid]<3){toast('接收超时，正在重试');setTimeout(devPollInbox,1500);}
+    else showRecvRetry();
+  }
+  function showRecvRetry(){var b=$('btnRetryRecv');if(b)b.style.display='block';}
+  function hideRecvRetry(){var b=$('btnRetryRecv');if(b)b.style.display='none';}
   function devAutoReceive(items){
     if(!items.length||!isNative())return;   // 浏览器预览不自动下载，避免误触发
-    var ids=[];
+    var started=0,untracked=0;
     items.forEach(function(it){
       if(!it||!it.id||devAutoSeen[it.id])return;
-      try{
-        downloadFile(url('/api/device/file?id='+encodeURIComponent(it.id)+
-          '&deviceId='+encodeURIComponent(devId)),it.name,RECV_DIR,true);
-        devAutoSeen[it.id]=1;
-        ids.push(it.id);
-      }catch(e){}
+      if((devRetry[it.id]||0)>=3)return;
+      var dl=url('/api/device/file?id='+encodeURIComponent(it.id)+
+        '&deviceId='+encodeURIComponent(devId));
+      var tracked=downloadFile(dl,it.name,RECV_DIR,true,it.id);
+      devAutoSeen[it.id]=1;
+      started++;
+      if(tracked){
+        devPending[it.id]=1;
+        (function(fid){setTimeout(function(){devRecvWatchdog(fid);},90000);})(it.id);
+      }else untracked++;
     });
-    if(!ids.length)return;
-    devSaveSeen();
-    api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:ids}})
-      .then(function(){setTimeout(devPollInbox,800);}).catch(function(){});
-    toast('已自动收下 '+ids.length+' 个文件 → '+RECV_LABEL);
+    if(!started)return;
+    // 入队阶段刻意不写 localStorage：只有下载真正成功（或明确失败）才落盘。
+    if(untracked)showRecvRetry();   // 老壳子没有完成回调时，给一个手动重试入口
+    // 不再立刻 ack：由 onNativeDownloadComplete 在「系统下载器真正落盘成功」后确认。
+    // 老壳子没有回调能力时干脆不确认，文件留在服务端待收队列（24h 自动清理），
+    // 绝不会提前删文件导致系统下载器 404。
+    toast('正在接收 '+started+' 个文件 → '+RECV_LABEL);
   }
+  // 原生 DownloadManager 完成回调：成功才确认收件，失败释放去重并自动重试。
+  window.onNativeDownloadComplete=function(fileId,ok,reason){
+    if(!fileId)return;
+    delete devPending[fileId];
+    if(ok){
+      try{delete devRetry[fileId];}catch(e){}
+      devSaveSeen();
+      api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:[fileId]}})
+        .then(function(){hideRecvRetry();setTimeout(devPollInbox,600);}).catch(function(){});
+      toast('已保存到 '+RECV_LABEL);
+      return;
+    }
+    devRetry[fileId]=(devRetry[fileId]||0)+1;
+    delete devAutoSeen[fileId];
+    devSaveSeen();
+    if(devRetry[fileId]<3){
+      toast('接收失败，正在自动重试（第 '+devRetry[fileId]+' 次）');
+      setTimeout(devPollInbox,2500);
+    }else{
+      showRecvRetry();
+      toast('接收失败，点「重新接收失败的文件」再试');
+    }
+  };
 
   function guessModel(){
     var ua=navigator.userAgent||'';
@@ -1543,7 +1605,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       if(devInboxLast>=0&&items.length>devInboxLast&&!isNative())
         toast('收到 '+(items.length-devInboxLast)+' 个新文件');
       devInboxLast=items.length;
-      devAutoReceive(items);          // 自动下载到固定目录 + 自动确认，无需点「收下」
+      devAutoReceive(items);          // 自动下载；下载成功后才确认收件，无需点「收下」
       renderDevInbox(items);
     }).catch(function(){devInboxBusy=false;});
   }
@@ -1561,10 +1623,11 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     box.querySelectorAll('[data-rec]').forEach(function(b){
       b.onclick=function(){
         var id=b.getAttribute('data-rec'),nm=b.getAttribute('data-name');
-        devAutoSeen[id]=1;devSaveSeen();
-        downloadFile(url('/api/device/file?id='+encodeURIComponent(id)+'&deviceId='+encodeURIComponent(devId)),nm,RECV_DIR);
-        api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:[id]}})
-          .then(function(){setTimeout(devPollInbox,700);}).catch(function(){});
+        devAutoSeen[id]=1;
+        devPending[id]=1;
+        (function(fid){setTimeout(function(){devRecvWatchdog(fid);},90000);})(id);
+        // 手动兜底也走完成回调：下载成功才确认收件，不再提前删文件
+        downloadFile(url('/api/device/file?id='+encodeURIComponent(id)+'&deviceId='+encodeURIComponent(devId)),nm,RECV_DIR,false,id);
       };
     });
   }
@@ -1653,6 +1716,13 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     next(0);
   }
   $('btnRefreshInbox').onclick=devPollInbox;
+  // 自动接收连续失败后的手动入口（「我收到的文件」卡片已隐藏，入口放在互传卡片）
+  (function(){var b=$('btnRetryRecv');if(!b)return;
+    b.onclick=function(){
+      devAutoSeen={};devRetry={};devPending={};devSaveSeen();hideRecvRetry();
+      devPollInbox();toast('正在重新接收…');
+    };
+  })();
   // 一键打开接收目录：跳到系统「下载」，里面就是 helpdoubao 文件夹
   $('btnOpenRecv').onclick=function(){
     var opened=false;
