@@ -148,7 +148,7 @@ _DESIGN_W = 470          # 设计基准宽度
 FRAMELESS = True
 KEY_HEX = '#0e0f11'
 KEY_RGB = (14, 15, 17)
-CORNER_PX = 16           # 设计像素半径（按 _px 折算成物理像素）
+CORNER_PX = 24           # 设计像素半径（按 _px 折算成物理像素）
 _DESIGN_H = 548          # 设计基准高度（二维码收起；去掉「③ 装 APK」那行后整体上移 22）
 _AA = 3                  # 超采样倍数
 
@@ -176,6 +176,33 @@ def _aa(w, h, painter):
 
 def _rrect(d, box, radius, s=1, **kw):
     d.rounded_rectangle([v * s for v in box], radius=radius * s, **kw)
+
+
+def _corner_mask(w, h, r):
+    """四角圆角掩膜（0/255 硬边）。
+
+    只对四个 r×r 的角做 4x 超采样再阈值化，直边直接给 255。
+    整窗 4x 超采样在 699×1139 上光掩膜就要近百毫秒，拖边缩放会明显掉帧。
+    硬阈值是必须的：-transparentcolor 逐像素精确比色，任何半透明边缘
+    都会被混进很深的色键色，看起来就是一圈黑锯齿。
+    """
+    w, h = max(1, int(w)), max(1, int(h))
+    r = max(2, int(r))
+    # 块只要盖住圆弧那 r×r，但矩形本身得画得比块大：
+    # 半径 r 画在只有 r+2 见方的块上，形状会退化成一个圆（四角都被削掉），
+    # 贴到窗口角上就是一个圆形白洞。矩形超出块的部分被画布裁掉，只留下左上角圆弧。
+    t, s = min(r + 2, w, h), 4
+    tile = Image.new('L', (t * s, t * s), 0)
+    ImageDraw.Draw(tile).rounded_rectangle(
+        [0, 0, (t + 2 * r) * s, (t + 2 * r) * s], radius=r * s, fill=255)
+    tile = tile.resize((t, t), Image.Resampling.LANCZOS)
+    tile = tile.point(lambda v: 255 if v >= 132 else 0)
+    m = Image.new('L', (w, h), 255)
+    m.paste(tile, (0, 0))
+    m.paste(tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (w - t, 0))
+    m.paste(tile.transpose(Image.Transpose.FLIP_TOP_BOTTOM), (0, h - t))
+    m.paste(tile.transpose(Image.Transpose.ROTATE_180), (w - t, h - t))
+    return m
 
 
 def aurora_background(w, h, corner_r=0):
@@ -214,14 +241,8 @@ def aurora_background(w, h, corner_r=0):
         td.line([(0, y), (w, y)], fill=(6, 10, 22, a))
     base.alpha_composite(top, (0, 0))
     if corner_r and corner_r > 1:
-        s = 4
-        bw, bh = max(1, w * s), max(1, h * s)
-        mask = Image.new('L', (bw, bh), 0)
-        ImageDraw.Draw(mask).rounded_rectangle(
-            [0, 0, bw - 1, bh - 1], radius=corner_r * s, fill=255)
-        mask = mask.resize((w, h), Image.Resampling.LANCZOS)
         out = Image.new('RGB', (w, h), KEY_RGB)
-        out.paste(base.convert('RGB'), (0, 0), mask)
+        out.paste(base.convert('RGB'), (0, 0), _corner_mask(w, h, corner_r))
         return ImageTk.PhotoImage(out)
     return ImageTk.PhotoImage(base.convert('RGB'))
 
@@ -560,13 +581,10 @@ def overlay_mask(w, h, alpha=95, corner_r=0):
     """
     img = Image.new('RGBA', (max(1, w), max(1, h)), (8, 14, 32, alpha))
     if corner_r and corner_r > 1:
-        s = 4
-        bw, bh = max(1, w * s), max(1, h * s)
-        mask = Image.new('L', (bw, bh), 0)
-        ImageDraw.Draw(mask).rounded_rectangle(
-            [0, 0, bw - 1, bh - 1], radius=corner_r * s, fill=255)
-        mask = mask.resize((w, h), Image.Resampling.LANCZOS)
-        img = Image.composite(img, Image.new('RGBA', (w, h), KEY_RGB + (255,)), mask)
+        # 同 aurora_background：掩膜走四角小块的硬阈值版本，
+        # 否则圆角外侧残留半透明像素和色键混色，浮层弹出时四角会再冒黑边。
+        img = Image.composite(img, Image.new('RGBA', (w, h), KEY_RGB + (255,)),
+                              _corner_mask(w, h, corner_r))
     return ImageTk.PhotoImage(img)
 
 
