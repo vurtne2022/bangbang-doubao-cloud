@@ -241,10 +241,10 @@ def collapsed_bar_image(w, h, count):
         _rrect(d, [0, 0, w - 1, h - 1], _px(16), s,
                fill=(255, 255, 255, 210), outline=(255, 255, 255, 240), width=s)
         d.rectangle([_px(14) * s, _px(10) * s, _px(17) * s, _px(24) * s], fill=(59, 102, 230, 255))
-        d.text((_px(26) * s, _px(9) * s), '连接手机 · 一起帮版',
+        d.text((_px(26) * s, _px(9) * s), '在线设备 · 一起帮版',
                font=_font(14, True, s), fill=(19, 33, 61, 255))
         f = _font(12, False, s)
-        txt = '%d 台设备在线 · 点此展开 ›' % count
+        txt = '%d 台在线 · 右上角「已连接」看说明' % count
         bb = d.textbbox((0, 0), txt, font=f)
         d.text(((w - _px(14)) * s - (bb[2] - bb[0]), _px(11) * s), txt,
                font=f, fill=(47, 102, 214, 255))
@@ -275,15 +275,26 @@ def brand_mark_image(size=40):
     return ImageTk.PhotoImage(img.resize((box, box), Image.Resampling.LANCZOS))
 
 
-def status_pill_image(w, h, ok, label):
+def status_pill_image(w, h, ok, label, expanded=False):
+    """右上角状态按钮：一起帮版里它就是配对说明的收纳开关。
+
+    右侧小三角用 polygon 自绘（微软雅黑缺 ▶/▾ 字形），展开时朝上、收起时朝下。
+    """
     def paint(d, s):
         _rrect(d, [0, 0, w - 1, h - 1], h // 2, s,
-               fill=(255, 255, 255, 46), outline=(255, 255, 255, 120), width=s)
+               fill=(255, 255, 255, 62), outline=(255, 255, 255, 200), width=s)
         col = (105, 219, 124) if ok else ((255, 135, 135) if ok is False else (255, 212, 59))
         d.ellipse([_px(10) * s, (h // 2 - _px(4)) * s, _px(18) * s, (h // 2 + _px(4)) * s],
                   fill=col + (255,))
         d.text((_px(26) * s, (h // 2 - _px(8)) * s), label,
                font=_font(12, False, s), fill=(246, 249, 255, 255))
+        ax, ay = (w - _px(16)) * s, (h // 2) * s
+        r = _px(4) * s
+        if expanded:
+            pts = [(ax - r, ay + r * 0.5), (ax + r, ay + r * 0.5), (ax, ay - r * 0.5)]
+        else:
+            pts = [(ax - r, ay - r * 0.5), (ax + r, ay - r * 0.5), (ax, ay + r * 0.5)]
+        d.polygon(pts, fill=(246, 249, 255, 255))
     return _aa(w, h, paint)
 
 
@@ -902,7 +913,9 @@ class App:
         self._service_paused = False     # 用户按了「一键停止」后置 True，守护循环暂停自愈
         self.addr_visible = False        # 手动连接地址默认收起，点提示行才展开
         # 一起帮版：连接卡片可完全折叠，腾出的空间铺在线设备图标
-        self.card_collapsed = bool(load_settings().get('card_collapsed', False))
+        # 一起帮版默认收起：配对说明收纳在右上角「已连接」按钮里，
+        # 打开就先看在线设备，点按钮才展开说明 + 二维码。
+        self.card_collapsed = bool(load_settings().get('card_collapsed', True))
         self._devices = []
         self._dev_sig = None
         self._device_hits = []
@@ -1057,9 +1070,10 @@ class App:
             ch = _DESIGN_H
         # 记下这一帧是按什么尺寸画的，尺寸看门狗据此判断要不要补画
         self._drawn_for = (c.winfo_width(), c.winfo_height())
-        # 一起帮版：卡片折叠后二维码也一起让位，腾出的空间全部给设备图标
+        # 一起帮版：收起=在线设备页；展开=配对说明页（说明 + 二维码常显）。
+        # 两态统一用 748 高度，缩放和居中不变，右上角状态按钮就不会在开合时跳位。
         collapsed = getattr(self, 'card_collapsed', False)
-        need_h = _DESIGN_H if collapsed else (748 if self.qr_visible else _DESIGN_H)
+        need_h = 748
         # 等比取小：内容永远完整、不变形；窗口几何完全交给用户控制，绝不回写
         scale = min(cw / float(_DESIGN_W), ch / float(need_h))
         _UI_SCALE = max(0.7, min(2.6, scale))
@@ -1086,10 +1100,15 @@ class App:
             ok, pill_text = False, '已停止'
         else:
             pill_text = '已连接' if ok else ('离线' if ok is False else '检测中')
-        pill = keep(status_pill_image(_px(130), _px(30), ok, pill_text))
+        pill = keep(status_pill_image(_px(130), _px(30), ok, pill_text,
+                                      expanded=not collapsed))
         self._pill_photo = pill
         self._pill_item = c.create_image(ox + W - _px(148), oy + _px(21),
                                          image=pill, anchor='nw')
+        # 一起帮版：右上角状态按钮 = 配对说明的收纳开关
+        c.tag_bind(self._pill_item, '<Button-1>', lambda e: self.toggle_collapse())
+        c.tag_bind(self._pill_item, '<Enter>', lambda e: c.config(cursor='hand2'))
+        c.tag_bind(self._pill_item, '<Leave>', lambda e: c.config(cursor=''))
 
         self._card_top = oy + _px(72)
         if collapsed:
@@ -1110,14 +1129,13 @@ class App:
             c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
             self._device_hits = []
 
-        btn_y = _px(270)
-        if self.qr_visible and not collapsed:
+        btn_y = _px(486)
+        if not collapsed:
             qcard = keep(glass_card(_px(438), _px(204), 20))
             c.create_image(ox + _px(4), oy + _px(258), image=qcard, anchor='nw')
             qp = self._qr_photo()
             c.create_image(ox + (W - _px(176)) // 2, oy + _px(274),
                            image=qp, anchor='nw')
-            btn_y = _px(486)
 
         main_label = '■  一键停止服务' if not self._service_paused else '一键开启服务'
         self._add_button(ox + _px(16), oy + btn_y, _px(438), _px(46),
@@ -1130,9 +1148,8 @@ class App:
             ('打开服务状态页', self.open_status, 'glass'),
             ('打开互传文件夹', self.open_transfer, 'green'),
             ('设置接收文件夹', self.set_transfer_dir, 'purple'),
-            (('展开连接卡片' if collapsed else
-              ('收起配对二维码' if self.qr_visible else '显示配对二维码')),
-             self.toggle_collapse if collapsed else self.toggle_qr, 'glass'),
+            ('显示配对说明' if collapsed else '收起说明 · 显示设备',
+             self.toggle_collapse, 'glass'),
             ('开机自启：已开' if auto_on else '开机自启：关闭',
              self.toggle_autostart_redraw, 'green' if auto_on else 'gray'),
         ]
@@ -1164,7 +1181,7 @@ class App:
         chips.append({'id': 'pc', 'name': '这台电脑', 'is_pc': True})
         w, h = _px(100), _px(68)
         gx, gy = _px(12), _px(10)
-        x0, y0 = ox + _px(16), oy + _px(114)
+        x0, y0 = ox + _px(16), oy + _px(150)
         for i, d in enumerate(chips[:8]):
             col, row = i % 4, i // 4
             x = x0 + col * (w + gx)
@@ -1179,7 +1196,7 @@ class App:
             hint = ('暂无手机连接 · 用 APP 扫码配对后这里会自动出现设备'
                     if not devs else
                     '把文件拖到设备图标即可发送 · 点图标可多选文件')
-            c.create_text(ox + _px(16), oy + _px(198),
+            c.create_text(ox + _px(16), oy + _px(320),
                           text=hint, anchor='nw', fill='#4a5b7d',
                           font=('Microsoft YaHei', max(8, _px(11))))
 
@@ -1466,7 +1483,8 @@ class App:
             ok, ptext = False, '已停止'
         else:
             ptext = '已连接' if ok else ('离线' if ok is False else '检测中')
-        new_pill = status_pill_image(_px(130), _px(30), ok, ptext)
+        new_pill = status_pill_image(_px(130), _px(30), ok, ptext,
+                                     expanded=not getattr(self, 'card_collapsed', False))
         self._imgs.append(new_pill)
         self._pill_photo = new_pill
         if hasattr(self, '_pill_item'):
@@ -1706,8 +1724,8 @@ class App:
             (6, '设置接收文件夹'),
             (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
             (8, '放行局域网端口（防火墙）'),
-            (9, ('展开连接卡片' if getattr(self, 'card_collapsed', False)
-                 else '折叠连接卡片（显示设备）')),
+            (9, ('显示配对说明' if getattr(self, 'card_collapsed', False)
+                 else '收起说明（显示设备）')),
             (4, '退出'),
         ])
         if sel == 1:
