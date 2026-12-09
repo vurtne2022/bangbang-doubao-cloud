@@ -153,6 +153,12 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   border-radius:14px;padding:11px 15px;font-size:14px;font-weight:600;cursor:pointer;min-width:132px;border:1px solid rgba(255,255,255,.7)}
 .pick-btn svg{width:16px;height:16px}
 .picked{font-size:12px;color:var(--muted);margin-top:8px;word-break:break-all}
+.dev-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dev-chip{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;
+  border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:12.5px;cursor:pointer}
+.dev-chip.on{border-color:transparent;background:var(--brand);color:#fff}
+.dev-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.dev-chip.on .dev-dot{background:#fff}
 /* ---- 对话消息气泡 ---- */
 .msg{padding:12px 14px;border-radius:16px;margin-bottom:10px;cursor:pointer;border:1px solid rgba(255,255,255,.9);
   background:rgba(255,255,255,.72);box-shadow:0 6px 16px -12px rgba(20,44,98,.3);transition:.16s}
@@ -223,7 +229,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       <img class="mark" src="logo.png" alt="帮帮豆包" aria-hidden="true">
       <div>
         <h1 class="au-hd-title">帮帮豆包</h1>
-        <div class="au-hd-sub">手机遥控豆包 · 文件互传</div>
+        <div class="au-hd-sub">一起帮版 · 多设备互传</div>
       </div>
     </div>
     <span class="au-dark-pill"><span class="dot off" id="dot"></span><span>连接状态</span></span>
@@ -250,6 +256,16 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:13px;flex:0 0 auto;color:var(--muted)">
           <input type="checkbox" id="autoSw" style="width:auto;margin:0"> 自动切换
         </label>
+      </div>
+      <div class="row" id="devRow" style="margin-top:10px;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">我的设备</span>
+        <span id="myDevName" style="font-size:13px;font-weight:600;flex:1;min-width:90px">—</span>
+        <button class="ghost" id="btnRename" style="flex:0 0 auto;padding:6px 12px;font-size:12px">改名</button>
+        <span id="devCount" style="font-size:12px;color:var(--muted);flex:0 0 auto">—</span>
+      </div>
+      <div class="row hidden" id="devRenameRow" style="margin-top:8px;gap:8px">
+        <input type="text" id="devNameInput" placeholder="给这台手机起个名字" style="flex:1;min-width:120px">
+        <button class="primary" id="btnSaveDevName" style="flex:0 0 auto">保存</button>
       </div>
       <div class="row conn-btns" id="connBtns" style="margin-top:12px">
         <button class="primary" id="btnSave">保存并连接</button>
@@ -316,6 +332,24 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
 
     <!-- 文件互传 -->
     <div id="tab-transfer" class="hidden">
+      <section class="card au-glass">
+        <h2><span class="bar"></span>设备之间互传</h2>
+        <div class="note" style="margin-top:0">选一台在线设备，一次选多个文件发过去。同一 WiFi 不限大小；走云主机时单文件限 1MB。</div>
+        <div id="devList"><div class="empty">正在查找设备…</div></div>
+        <div class="row" style="margin-top:10px">
+          <label class="pick-btn" for="devFiles"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> 选择文件（可多选）</label>
+          <input type="file" id="devFiles" multiple style="display:none">
+        </div>
+        <div class="picked" id="devPicked">未选择文件</div>
+        <button class="primary" id="btnDevSend" style="width:100%;margin-top:10px">请先选择设备</button>
+        <div class="note" id="devSendHint"></div>
+      </section>
+      <section class="card au-glass">
+        <h2><span class="bar"></span>我收到的文件</h2>
+        <div id="devInbox"><div class="empty">暂无文件</div></div>
+        <button class="primary" id="btnRefreshInbox" style="width:100%;margin-top:10px">刷新收件箱</button>
+        <div class="note">点「收下」下载到手机，收完自动从列表移除。每 10~20 秒自动刷新一次。</div>
+      </section>
       <section class="card au-glass">
         <h2><span class="bar"></span>电脑 → 手机（取文件）</h2>
         <div class="note" style="margin-top:0">电脑端放进去的文件都在这里。点「下载」即可存到手机。</div>
@@ -663,6 +697,22 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         return go(base());
       }
       throw err;
+    });
+  }
+
+  // 一起帮版：二进制 POST（设备互传专用）。云主机链路下 body 会经数据库 base64 中转，
+  // 所以调用方要把单文件限制在 1MB 以内；WiFi 直连则不受此限。
+  function apiBin(path, blob){
+    if(!server)return Promise.reject(new Error('no server'));
+    var u=base()+path+(path.indexOf('?')>=0?'&':'?')+'token='+encodeURIComponent(token)+extraQuery();
+    return fetch(u,{method:'POST',
+      headers:{'X-Token':token,'Content-Type':'application/octet-stream'},
+      body:blob}).then(function(r){
+      return r.text().then(function(t){
+        var j;try{j=JSON.parse(t);}catch(e){throw new Error('HTTP '+r.status+' 非JSON响应');}
+        if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+        return j;
+      });
     });
   }
 
@@ -1235,6 +1285,198 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     }).catch(function(e){$('cmdList').innerHTML='<div class="empty">'+esc(e.message)+'</div>';});
   }
 
+  // ================= 一起帮版：设备身份 / 在线互传 =================
+  var DEV_RELAY_MAX=1024*1024;
+  var devId='',devName='',devList=[],devTarget='',devFiles=[];
+  var devTimer=null,devBusy=false,devInboxBusy=false,devInboxLast=-1;
+
+  function guessModel(){
+    var ua=navigator.userAgent||'';
+    var m=ua.match(/;\s*([^;)]+?)\s+Build\//i);
+    if(m&&m[1]){
+      var v=String(m[1]).trim();
+      if(v.length>2&&v.length<30&&!/^(Android|Linux|wv|Mobile)/i.test(v))return v;
+    }
+    m=ua.match(/Android[^;)]*;\s*([^;)]+)\)/i);
+    if(m&&m[1])return String(m[1]).trim().slice(0,24);
+    return '安卓手机';
+  }
+  function devInitIdentity(){
+    try{devId=localStorage.getItem('db_device_id')||'';}catch(e){}
+    if(!devId){
+      devId='d'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+      try{localStorage.setItem('db_device_id',devId);}catch(e){}
+    }
+    try{devName=localStorage.getItem('db_device_name')||'';}catch(e){}
+    if(!devName){
+      devName=guessModel();
+      try{localStorage.setItem('db_device_name',devName);}catch(e){}
+    }
+    var el=$('myDevName');if(el)el.textContent=devName;
+    var inp=$('devNameInput');if(inp)inp.value=devName;
+  }
+  function devTargetName(){
+    if(devTarget==='all')return '全部设备';
+    if(devTarget==='pc')return '这台电脑';
+    for(var i=0;i<devList.length;i++)if(devList[i].id===devTarget)return devList[i].name||'未命名';
+    return '';
+  }
+  function updateDevSendBtn(){
+    var b=$('btnDevSend');
+    if(b)b.textContent=devTargetName()?('发给：'+devTargetName()):'请先选择设备';
+  }
+  function renderDevList(){
+    var box=$('devList');if(!box)return;
+    var others=[];
+    for(var i=0;i<devList.length;i++)if(devList[i].id!==devId)others.push(devList[i]);
+    if(!others.length){
+      box.innerHTML='<div class="empty">只有这一台设备在线 · 让另一台手机也打开 APP 连到同一个服务</div>';
+      devTarget='';updateDevSendBtn();return;
+    }
+    var alive=false;
+    for(var k=0;k<others.length;k++)if(others[k].id===devTarget)alive=true;
+    if(!alive&&devTarget!=='all'&&devTarget!=='pc')devTarget=others[0].id;
+    var html='<div class="dev-chips">';
+    for(var j=0;j<others.length;j++){
+      var d=others[j],on=(devTarget===d.id);
+      html+='<button type="button" class="dev-chip'+(on?' on':'')+'" data-dev="'+esc(d.id)+'">'+
+        '<span class="dev-dot"></span>'+esc(d.name||'未命名')+'</button>';
+    }
+    html+='<button type="button" class="dev-chip'+(devTarget==='all'?' on':'')+'" data-dev="all">全部设备</button>';
+    html+='<button type="button" class="dev-chip'+(devTarget==='pc'?' on':'')+'" data-dev="pc">这台电脑</button>';
+    html+='</div>';
+    box.innerHTML=html;
+    box.querySelectorAll('[data-dev]').forEach(function(b){
+      b.onclick=function(){devTarget=b.getAttribute('data-dev');renderDevList();updateDevSendBtn();};
+    });
+    updateDevSendBtn();
+  }
+  function devHello(){
+    if(!server||devBusy)return;
+    devBusy=true;
+    api('/api/device/hello',{method:'POST',body:{id:devId,name:devName,platform:'android',via:linkKind}})
+      .then(function(j){
+        devBusy=false;
+        devList=j.devices||[];
+        renderDevList();
+        var cnt=$('devCount');if(cnt)cnt.textContent=devList.length+' 台设备在线';
+        devPollInbox();
+      }).catch(function(){
+        devBusy=false;
+        var cnt=$('devCount');if(cnt)cnt.textContent='设备列表不可用';
+      });
+  }
+  function devPollInbox(){
+    if(!server||devInboxBusy)return;
+    devInboxBusy=true;
+    api('/api/device/inbox?deviceId='+encodeURIComponent(devId)).then(function(j){
+      devInboxBusy=false;
+      var items=j.items||[];
+      if(devInboxLast>=0&&items.length>devInboxLast)toast('收到 '+(items.length-devInboxLast)+' 个新文件');
+      devInboxLast=items.length;
+      renderDevInbox(items);
+    }).catch(function(){devInboxBusy=false;});
+  }
+  function renderDevInbox(items){
+    var box=$('devInbox');if(!box)return;
+    if(!items.length){box.innerHTML='<div class="empty">暂无文件</div>';return;}
+    var html='';
+    items.forEach(function(it){
+      var size=it.size>1048576?(it.size/1048576).toFixed(1)+'MB':(it.size/1024).toFixed(0)+'KB';
+      html+='<div class="file-item"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></div>'+
+        '<div class="meta"><div class="name">'+esc(it.name)+'</div><div class="size">'+size+' · 来自 '+esc(it.fromName||'未知设备')+'</div></div>'+
+        '<button class="ghost act" data-rec="'+esc(it.id)+'" data-name="'+esc(it.name)+'">收下</button></div>';
+    });
+    box.innerHTML=html;
+    box.querySelectorAll('[data-rec]').forEach(function(b){
+      b.onclick=function(){
+        var id=b.getAttribute('data-rec'),nm=b.getAttribute('data-name');
+        downloadFile(url('/api/device/file?id='+encodeURIComponent(id)+'&deviceId='+encodeURIComponent(devId)),nm,'helpdoubao');
+        api('/api/device/ack',{method:'POST',body:{deviceId:devId,ids:[id]}})
+          .then(function(){setTimeout(devPollInbox,700);}).catch(function(){});
+        toast('已开始下载：'+nm);
+      };
+    });
+  }
+  function devStart(){
+    devInitIdentity();
+    var period=0;
+    function loop(){
+      var p=isLanAddr(base())?10000:20000;   // 云主机链路降频，避免频繁写数据库
+      if(p!==period){
+        period=p;
+        if(devTimer)clearInterval(devTimer);
+        devTimer=setInterval(loop,period);
+      }
+      devHello();
+    }
+    loop();
+  }
+  $('btnRename').onclick=function(){
+    $('devRenameRow').classList.remove('hidden');
+    $('devNameInput').value=devName;
+    try{$('devNameInput').focus();}catch(e){}
+  };
+  $('btnSaveDevName').onclick=function(){
+    var v=($('devNameInput').value||'').trim().slice(0,24);
+    if(!v){toast('名字不能为空');return;}
+    devName=v;
+    try{localStorage.setItem('db_device_name',v);}catch(e){}
+    $('myDevName').textContent=v;
+    $('devRenameRow').classList.add('hidden');
+    toast('设备名已改为 '+v);
+    devHello();
+  };
+  $('devFiles').onchange=function(){
+    var fs=this.files||[];
+    devFiles=[];
+    for(var i=0;i<fs.length;i++)devFiles.push(fs[i]);
+    if(!devFiles.length){$('devPicked').textContent='未选择文件';return;}
+    var total=0,names=[];
+    devFiles.forEach(function(f){total+=f.size;if(names.length<3)names.push(f.name);});
+    $('devPicked').textContent='已选 '+devFiles.length+' 个（'+(total/1024).toFixed(0)+'KB）：'+names.join('、')+(devFiles.length>3?'…':'');
+  };
+  $('btnDevSend').onclick=function(){
+    if(!server){toast('请先连接');return;}
+    if(!devTarget){toast('请先选择目标设备');return;}
+    if(!devFiles.length){toast('请先选择文件（可多选）');return;}
+    if(!isLanAddr(base())){
+      var big=null;
+      for(var i=0;i<devFiles.length;i++)if(devFiles[i].size>DEV_RELAY_MAX){big=devFiles[i].name;break;}
+      if(big){
+        toast('云主机链路单文件不能超过 1MB：'+big);
+        $('devSendHint').textContent='大文件请连同一个 WiFi 再发（WiFi 直连不限大小）。';
+        return;
+      }
+    }
+    var hint=$('devSendHint'),btn=this,done=0,fail=[],list=devFiles.slice(0);
+    btn.disabled=true;
+    hint.textContent='正在发送 0/'+list.length+'…';
+    function next(i){
+      if(i>=list.length){
+        btn.disabled=false;
+        hint.textContent='已发送 '+done+'/'+list.length+' 个文件给「'+devTargetName()+'」'+(fail.length?'（失败：'+fail[0]+'）':'');
+        toast(done?'发送完成':'发送失败');
+        devFiles=[];
+        try{$('devFiles').value='';}catch(e){}
+        $('devPicked').textContent='未选择文件';
+        devHello();
+        return;
+      }
+      var f=list[i];
+      var q='/api/device/send?to='+encodeURIComponent(devTarget)+
+        '&name='+encodeURIComponent(f.name)+
+        '&from='+encodeURIComponent(devId)+'&fromName='+encodeURIComponent(devName);
+      apiBin(q,f).then(function(j){
+        if(!j.sent)throw new Error(j.hint||'目标设备不在线');
+        done++;
+      }).catch(function(e){fail.push(f.name+':'+(e&&e.message||e));})
+        .then(function(){hint.textContent='正在发送 '+(i+1)+'/'+list.length+'…';next(i+1);});
+    }
+    next(0);
+  };
+  $('btnRefreshInbox').onclick=devPollInbox;
+
   // ---- tab ----
   // ---- 文件互传 ----
   function loadTransfer(){
@@ -1287,12 +1529,13 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       ['dialog','result','shot','cmd','transfer'].forEach(function(t){$('tab-'+t).classList.add('hidden');});
       var tb=b.getAttribute('data-tab');
       $('tab-'+tb).classList.remove('hidden');
-      if(tb==='transfer')loadTransfer();
+      if(tb==='transfer'){loadTransfer();devPollInbox();}
       if(tb==='dialog')loadConvList();
     };
   });
 
   if(server)testConn();
+  devStart();          // 一起帮版：注册设备 + 心跳 + 收件箱轮询
 })();
 </script>
 </body>

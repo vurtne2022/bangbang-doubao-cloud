@@ -180,6 +180,18 @@ async function handle(req, res) {
   catch (_) { return sendJSON(res, 400, { error: 'bad url' }); }
   const p = url.pathname;
 
+  // CORS 预检：直接回 204，不进任务队列、不要求 token（预检头里没有业务 token）。
+  // 否则手机 WebView 跨域调 /api/* 会卡在预检，表现为「设备列表不可用」之类。
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'Content-Type, X-Token, Authorization, X-Bbd-Link',
+      'access-control-max-age': '86400',
+    });
+    return res.end();
+  }
+
   // 健康检查：云端直接回答，保证 APP 在本机短暂离线时也能连上
   if (p === '/healthz') {
     let online = false;

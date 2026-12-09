@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-帮帮豆包（云主机版）· 电脑端（系统托盘小程序）
+帮帮豆包（一起帮版）· 电脑端（系统托盘小程序）
 ------------------------------------------------
 - 带系统托盘图标，关闭窗口=缩到托盘（不退出），双击图标/菜单恢复
 - 显示配对二维码（手机 APP 一扫即连）
@@ -119,7 +119,7 @@ def header_overlay(w, title, sub):
 
 
 def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=False,
-              lan_text='', lan_color='#75849f'):
+              lan_text='', lan_color='#75849f', badge=None):
     pad = _px(12)
     def paint(d, s):
         _rrect(d, [pad, pad + _px(7), pad + w, pad + h + _px(7)], _px(20), s, fill=(16, 36, 86, 46))
@@ -130,7 +130,7 @@ def info_card(w, h, status_text, status_color, is_lan, url, token, show_addr=Fal
                     fill=(59, 102, 230, 255))
         d.text(((ox + _px(12)) * s, oy * s), '连接手机',
                font=_font(16, True, s), fill=(19, 33, 61, 255))
-        badge = '局域网版' if is_lan else '云主机版'
+        badge = badge or ('局域网版' if is_lan else '云主机版')
         bf = _font(12, False, s)
         bb = d.textbbox((0, 0), badge, font=bf)
         d.text(((pad + w - _px(16)) * s - (bb[2] - bb[0]), (oy + _px(3)) * s),
@@ -196,6 +196,56 @@ def pill_image(w, h, text, style='glass', hover=False):
         box = d.textbbox((0, 0), text, font=f)
         tw, th = box[2] - box[0], box[3] - box[1]
         d.text(((w * s - tw) / 2, (h * s - th) / 2 - box[1]), text, font=f, fill=fg + (255,))
+    return _aa(w, h + _px(8), paint)
+
+
+def device_chip_image(w, h, name, is_pc=False, hover=False, online=True):
+    """一起帮版：一个设备图标卡（手机 / 这台电脑），带在线点与设备名。"""
+    def paint(d, s):
+        _rrect(d, [0, _px(4), w - 1, h + _px(4)], _px(14), s, fill=(16, 36, 86, 34))
+        _rrect(d, [0, 0, w - 1, h - 1], _px(14), s,
+               fill=(255, 255, 255, 232 if hover else 198),
+               outline=(255, 255, 255, 240), width=s)
+        cx = w // 2
+        blue = (47, 102, 230, 255)
+        if is_pc:
+            d.rounded_rectangle([(cx - _px(13)) * s, _px(10) * s,
+                                 (cx + _px(13)) * s, _px(27) * s],
+                                radius=_px(3) * s, outline=blue, width=max(1, 2 * s))
+            d.rectangle([(cx - _px(5)) * s, _px(28) * s, (cx + _px(5)) * s, _px(31) * s], fill=blue)
+            d.line([(cx - _px(9)) * s, _px(32) * s, (cx + _px(9)) * s, _px(32) * s],
+                   fill=blue, width=max(1, 2 * s))
+        else:
+            d.rounded_rectangle([(cx - _px(9)) * s, _px(8) * s,
+                                 (cx + _px(9)) * s, _px(33) * s],
+                                radius=_px(4) * s, outline=blue, width=max(1, 2 * s))
+            d.line([(cx - _px(3)) * s, _px(12) * s, (cx + _px(3)) * s, _px(12) * s],
+                   fill=blue, width=max(1, s))
+            d.ellipse([(cx - _px(2)) * s, _px(28) * s, (cx + _px(2)) * s, _px(31) * s], fill=blue)
+        dot = (47, 176, 106, 255) if online else (150, 158, 175, 255)
+        d.ellipse([(w - _px(15)) * s, _px(9) * s, (w - _px(9)) * s, _px(15) * s], fill=dot)
+        f = _font(11, True, s)
+        label = name if len(name) <= 7 else name[:6] + '…'
+        bb = d.textbbox((0, 0), label, font=f)
+        d.text(((w * s - (bb[2] - bb[0])) / 2 - bb[0], _px(42) * s),
+               label, font=f, fill=(19, 33, 61, 255))
+    return _aa(w, h + _px(8), paint)
+
+
+def collapsed_bar_image(w, h, count):
+    """一起帮版：卡片收起后的标题条，右侧显示在线设备数。"""
+    def paint(d, s):
+        _rrect(d, [0, _px(4), w - 1, h + _px(4)], _px(16), s, fill=(16, 36, 86, 40))
+        _rrect(d, [0, 0, w - 1, h - 1], _px(16), s,
+               fill=(255, 255, 255, 210), outline=(255, 255, 255, 240), width=s)
+        d.rectangle([_px(14) * s, _px(10) * s, _px(17) * s, _px(24) * s], fill=(59, 102, 230, 255))
+        d.text((_px(26) * s, _px(9) * s), '连接手机 · 一起帮版',
+               font=_font(14, True, s), fill=(19, 33, 61, 255))
+        f = _font(12, False, s)
+        txt = '%d 台设备在线 · 点此展开 ›' % count
+        bb = d.textbbox((0, 0), txt, font=f)
+        d.text(((w - _px(14)) * s - (bb[2] - bb[0]), _px(11) * s), txt,
+               font=f, fill=(47, 102, 214, 255))
     return _aa(w, h + _px(8), paint)
 
 
@@ -413,6 +463,72 @@ def get_auto_dir():
     # 电脑端拖入窗口的文件落这里，手机 APP 自动轮询下载
     return os.path.join(get_transfer_dir(), 'auto')
 
+
+# ---------- 一起帮版：在线设备 / 定向投递 ----------
+DEV_REFRESH_MS = 5000
+
+
+def local_api(path, method='GET', body=None, timeout=8):
+    """直连本机 8787。用 http.client 而非 urllib：后者会读 http_proxy 把本机请求丢给代理。"""
+    import http.client
+    import urllib.parse
+    sep = '&' if '?' in path else '?'
+    full = path + sep + 'token=' + urllib.parse.quote(TOKEN or '', safe='')
+    headers = {'X-Token': TOKEN or ''}
+    if body is not None:
+        headers['Content-Type'] = 'application/octet-stream'
+    c = http.client.HTTPConnection('127.0.0.1', LAN_PORT, timeout=timeout)
+    try:
+        c.request(method, full, body=body, headers=headers)
+        r = c.getresponse()
+        data = r.read()
+        return r.status, data
+    finally:
+        c.close()
+
+
+def device_list_fetch():
+    """拉在线设备列表；服务没起来时返回空列表，不抛异常。"""
+    try:
+        st, data = local_api('/api/device/list')
+        if st == 200:
+            return (json.loads(data.decode('utf-8')) or {}).get('devices') or []
+    except Exception:
+        pass
+    return []
+
+
+def device_send_file(local_path, target_id, display_name=None):
+    """把本机一个文件定向发给目标设备。返回 (ok, error)。"""
+    import http.client
+    import urllib.parse
+    import os
+    name = os.path.basename(display_name or local_path)
+    q = urllib.parse.urlencode({
+        'to': target_id, 'name': name,
+        'from': 'pc', 'fromName': '这台电脑',
+    })
+    full = '/api/device/send?' + q + '&token=' + urllib.parse.quote(TOKEN or '', safe='')
+    try:
+        with open(local_path, 'rb') as f:
+            buf = f.read()
+        c = http.client.HTTPConnection('127.0.0.1', LAN_PORT, timeout=90)
+        c.request('POST', full, body=buf,
+                  headers={'X-Token': TOKEN or '',
+                           'Content-Type': 'application/octet-stream'})
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        if r.status != 200:
+            return False, 'HTTP %d %s' % (r.status, data[:120].decode('utf-8', 'replace'))
+        j = json.loads(data.decode('utf-8'))
+        if not j.get('sent'):
+            return False, j.get('hint') or '目标设备不在线'
+        return True, None
+    except Exception as e:
+        return False, str(e)
+
+
 # ---------- Win32 托盘 ----------
 user32 = ctypes.windll.user32
 shell32 = ctypes.windll.shell32
@@ -430,6 +546,15 @@ shell32.DragFinish.argtypes = [w.HANDLE]
 shell32.DragFinish.restype = None
 shell32.DragAcceptFiles.argtypes = [w.HWND, w.BOOL]
 shell32.DragAcceptFiles.restype = None
+
+
+class POINT(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
+
+
+# 一起帮版：取拖放瞬间的落点（窗口客户区坐标），用于判断投给哪个设备图标
+shell32.DragQueryPoint.argtypes = [w.HANDLE, ctypes.POINTER(POINT)]
+shell32.DragQueryPoint.restype = w.BOOL
 
 
 class NOTIFYICONDATA(ctypes.Structure):
@@ -475,7 +600,7 @@ class TrayIcon:
         except Exception:
             self.nid.hIcon = user32.LoadImageW(
                 0, ICON, 1, 0, 0, 0x00000010)  # IMAGE_ICON | LR_LOADFROMFILE
-        self.nid.szTip = '帮帮豆包（云主机版）· 电脑端'
+        self.nid.szTip = '帮帮豆包（一起帮版）· 电脑端'
         self._hooked = False
 
     def add(self):
@@ -522,10 +647,17 @@ class TrayIcon:
         self._hooked = True
 
     def _handle_drop(self, hdrop):
-        """解析拖入的文件路径，交给回调（在子线程里做，避免卡 UI）。"""
+        """解析拖入的文件路径与落点，交给回调（在子线程里做，避免卡 UI）。
+
+        drop_pt 是窗口客户区坐标；回调若不命中任何设备图标就退回原来的广播行为。
+        """
+        paths = []
+        drop_pt = None
         try:
+            pt = POINT()
+            if shell32.DragQueryPoint(hdrop, ctypes.byref(pt)):
+                drop_pt = (pt.x, pt.y)
             n = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
-            paths = []
             for i in range(n):
                 buf = ctypes.create_unicode_buffer(1024)
                 shell32.DragQueryFileW(hdrop, i, buf, 1024)
@@ -534,7 +666,12 @@ class TrayIcon:
         finally:
             shell32.DragFinish(hdrop)
         if paths and self.on_files:
-            threading.Thread(target=self.on_files, args=(paths,), daemon=True).start()
+            try:
+                threading.Thread(target=self.on_files, args=(paths, drop_pt),
+                                 daemon=True).start()
+            except TypeError:
+                # 兼容旧签名 on_files(paths)
+                threading.Thread(target=self.on_files, args=(paths,), daemon=True).start()
 
     def enable_drop(self):
         """让窗口接受文件拖放。"""
@@ -748,7 +885,7 @@ class App:
         self.tray_only = '--tray-only' in sys.argv
         if self.tray_only:
             self.root.withdraw()
-        self.root.title('帮帮豆包（云主机版）')
+        self.root.title('帮帮豆包（一起帮版）')
         _sz = get_saved_size()
         if _sz:
             self.root.geometry('%dx%d+120+60' % (_sz[0], _sz[1]))
@@ -762,6 +899,11 @@ class App:
         self._st = {'local': None, 'pub': None}
         self._service_paused = False     # 用户按了「一键停止」后置 True，守护循环暂停自愈
         self.addr_visible = False        # 手动连接地址默认收起，点提示行才展开
+        # 一起帮版：连接卡片可完全折叠，腾出的空间铺在线设备图标
+        self.card_collapsed = bool(load_settings().get('card_collapsed', False))
+        self._devices = []
+        self._dev_sig = None
+        self._device_hits = []
         self._cfg_issues = config_issues()
         self._probing = False
         self._build_ui()
@@ -786,6 +928,7 @@ class App:
         self._refresh_status()
         self.root.after(1500, self._ui_tick)
         self.root.after(8000, self._loop_status)
+        self.root.after(1200, self._device_tick)   # 一起帮版：在线设备列表
 
     def _ui_tick(self):
         """主线程定时器：后台服务起好后补一次状态刷新（tkinter 只能在主线程操作）。"""
@@ -912,7 +1055,9 @@ class App:
             ch = _DESIGN_H
         # 记下这一帧是按什么尺寸画的，尺寸看门狗据此判断要不要补画
         self._drawn_for = (c.winfo_width(), c.winfo_height())
-        need_h = 748 if self.qr_visible else _DESIGN_H
+        # 一起帮版：卡片折叠后二维码也一起让位，腾出的空间全部给设备图标
+        collapsed = getattr(self, 'card_collapsed', False)
+        need_h = _DESIGN_H if collapsed else (748 if self.qr_visible else _DESIGN_H)
         # 等比取小：内容永远完整、不变形；窗口几何完全交给用户控制，绝不回写
         scale = min(cw / float(_DESIGN_W), ch / float(need_h))
         _UI_SCALE = max(0.7, min(2.6, scale))
@@ -931,7 +1076,7 @@ class App:
 
         mark = keep(brand_mark_image(_px(40)))
         c.create_image(ox + _px(18), oy + _px(16), image=mark, anchor='nw')
-        sub = '电脑端 · LAN Bridge' if self._is_lan() else '电脑端 · 云主机版'
+        sub = '电脑端 · 一起帮版'
         head = keep(header_overlay(W, '帮帮豆包', sub))
         c.create_image(ox, oy + _px(4), image=head, anchor='nw')
         ok = self._pill_ok()
@@ -944,17 +1089,27 @@ class App:
         self._pill_item = c.create_image(ox + W - _px(148), oy + _px(21),
                                          image=pill, anchor='nw')
 
-        stext, scolor = self._status_info()
-        card = keep(info_card(_px(438), _px(174), stext, scolor,
-                              self._is_lan(), SERVER_URL, TOKEN,
-                              getattr(self, 'addr_visible', False), *self._lan_args()))
         self._card_top = oy + _px(72)
-        self._card_item = c.create_image(ox + _px(4), self._card_top, image=card, anchor='nw')
-        c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
-        c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
+        if collapsed:
+            bar = keep(collapsed_bar_image(_px(438), _px(34),
+                                           len(getattr(self, '_devices', []) or [])))
+            self._card_item = c.create_image(ox + _px(4), self._card_top, image=bar, anchor='nw')
+            c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
+            c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
+            self._draw_device_grid(c, ox, oy, keep)
+        else:
+            stext, scolor = self._status_info()
+            card = keep(info_card(_px(438), _px(174), stext, scolor,
+                                  self._is_lan(), SERVER_URL, TOKEN,
+                                  getattr(self, 'addr_visible', False),
+                                  *self._lan_args(), badge='一起帮版'))
+            self._card_item = c.create_image(ox + _px(4), self._card_top, image=card, anchor='nw')
+            c.tag_bind(self._card_item, '<Button-1>', self._on_card_click)
+            c.tag_bind(self._card_item, '<Motion>', self._on_card_motion)
+            self._device_hits = []
 
         btn_y = _px(270)
-        if self.qr_visible:
+        if self.qr_visible and not collapsed:
             qcard = keep(glass_card(_px(438), _px(204), 20))
             c.create_image(ox + _px(4), oy + _px(258), image=qcard, anchor='nw')
             qp = self._qr_photo()
@@ -973,7 +1128,9 @@ class App:
             ('打开服务状态页', self.open_status, 'glass'),
             ('打开互传文件夹', self.open_transfer, 'green'),
             ('设置接收文件夹', self.set_transfer_dir, 'purple'),
-            ('收起配对二维码' if self.qr_visible else '显示配对二维码', self.toggle_qr, 'glass'),
+            (('展开连接卡片' if collapsed else
+              ('收起配对二维码' if self.qr_visible else '显示配对二维码')),
+             self.toggle_collapse if collapsed else self.toggle_qr, 'glass'),
             ('开机自启：已开' if auto_on else '开机自启：关闭',
              self.toggle_autostart_redraw, 'green' if auto_on else 'gray'),
         ]
@@ -982,6 +1139,147 @@ class App:
             x = ox + _px(16) + col * _px(225)
             y = oy + gy + row * _px(56)
             self._add_button(x, y, _px(213), _px(46), label, cmd, style)
+
+    # ---------- 一起帮版：折叠 / 设备网格 / 定向投递 ----------
+    def toggle_collapse(self):
+        """完全折叠或展开「连接手机」卡片，状态写入 settings.json。"""
+        self.card_collapsed = not getattr(self, 'card_collapsed', False)
+        try:
+            s = load_settings()
+            s['card_collapsed'] = self.card_collapsed
+            save_settings(s)
+        except Exception:
+            pass
+        self._dev_sig = None
+        self._draw_canvas()
+
+    def _draw_device_grid(self, c, ox, oy, keep):
+        """在折叠腾出的空间里铺设备图标；记录命中矩形供拖放落点判断。"""
+        self._device_hits = []
+        devs = [dict(d) for d in (getattr(self, '_devices', []) or [])][:7]
+        chips = [{'id': d.get('id'), 'name': d.get('name') or '未命名', 'is_pc': False}
+                 for d in devs]
+        chips.append({'id': 'pc', 'name': '这台电脑', 'is_pc': True})
+        w, h = _px(100), _px(68)
+        gx, gy = _px(12), _px(10)
+        x0, y0 = ox + _px(16), oy + _px(114)
+        for i, d in enumerate(chips[:8]):
+            col, row = i % 4, i // 4
+            x = x0 + col * (w + gx)
+            y = y0 + row * (h + gy)
+            img = keep(device_chip_image(w, h, d['name'], is_pc=d['is_pc']))
+            item = c.create_image(x, y, image=img, anchor='nw')
+            c.tag_bind(item, '<Button-1>', lambda e, dd=d: self._on_device_click(dd))
+            c.tag_bind(item, '<Enter>', lambda e: c.config(cursor='hand2'))
+            c.tag_bind(item, '<Leave>', lambda e: c.config(cursor=''))
+            self._device_hits.append((x, y, x + w, y + h, d['id'], d['name']))
+        if len(chips) <= 4:
+            hint = ('暂无手机连接 · 用 APP 扫码配对后这里会自动出现设备'
+                    if not devs else
+                    '把文件拖到设备图标即可发送 · 点图标可多选文件')
+            c.create_text(ox + _px(16), oy + _px(198),
+                          text=hint, anchor='nw', fill='#4a5b7d',
+                          font=('Microsoft YaHei', max(8, _px(11))))
+
+    def _device_tick(self):
+        """后台拉在线设备；只在列表签名变化时重绘，避免闪屏。"""
+        def work():
+            try:
+                devs = device_list_fetch()
+            except Exception:
+                devs = []
+            try:
+                self.root.after(0, lambda: self._apply_devices(devs))
+            except Exception:
+                pass
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except Exception:
+            pass
+        try:
+            self.root.after(DEV_REFRESH_MS, self._device_tick)
+        except Exception:
+            pass
+
+    def _apply_devices(self, devs):
+        sig = tuple((d.get('id'), d.get('name')) for d in devs)
+        if sig == getattr(self, '_dev_sig', None):
+            return
+        self._dev_sig = sig
+        self._devices = devs
+        if getattr(self, 'card_collapsed', False) and not getattr(self, 'hidden', False):
+            self._draw_canvas()
+
+    def _hit_device(self, pt):
+        """把拖放落点（窗口客户区坐标）映射到某个设备图标。"""
+        if not pt:
+            return None
+        try:
+            x, y = int(pt[0]), int(pt[1])
+            for (x1, y1, x2, y2, did, name) in getattr(self, '_device_hits', []):
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    return {'id': did, 'name': name}
+        except Exception:
+            pass
+        return None
+
+    def _on_device_click(self, d):
+        """点击设备图标 → 多选文件对话框（拖放的兜底路径）。"""
+        from tkinter import filedialog
+        try:
+            paths = filedialog.askopenfilenames(
+                title='选择要发给「%s」的文件（可多选）' % d['name'])
+        except Exception:
+            return
+        if not paths:
+            return
+        prepared = [(p, os.path.basename(p), False) for p in paths]
+        threading.Thread(target=self._send_prepared_to_device,
+                         args=(prepared, d), daemon=True).start()
+
+    def _prepare_drop_files(self, paths):
+        """把拖入的目录打成临时 zip，统一成 [(本地路径, 显示名, 是否临时)]。"""
+        import tempfile
+        import zipfile
+        out = []
+        for src in paths:
+            if not os.path.exists(src):
+                continue
+            name = os.path.basename(src.rstrip('/\\'))
+            if os.path.isdir(src):
+                try:
+                    fd, tmp = tempfile.mkstemp(suffix='.zip', prefix='bbd_')
+                    os.close(fd)
+                    with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zf:
+                        for dp, _dns, fns in os.walk(src):
+                            for fn in fns:
+                                fp = os.path.join(dp, fn)
+                                zf.write(fp, os.path.relpath(fp, os.path.dirname(src)))
+                    out.append((tmp, name + '.zip', True))
+                except Exception:
+                    pass
+            else:
+                out.append((src, name, False))
+        return out
+
+    def _send_prepared_to_device(self, prepared, target):
+        ok, fail = 0, []
+        for p, name, is_temp in prepared:
+            good, err = device_send_file(p, target['id'], name)
+            if good:
+                ok += 1
+            else:
+                fail.append(name + ':' + str(err)[:40])
+            if is_temp:
+                try:
+                    os.unlink(p)
+                except Exception:
+                    pass
+        msg = '已发给 %s：%d 个文件' % (target['name'], ok)
+        if fail:
+            msg += '（%d 个失败：%s）' % (len(fail), fail[0])
+        self._notify_msg = msg
+        self._need_refresh = True
 
     def _bind_zoom(self):
         self.root.bind('<Configure>', self._on_configure)
@@ -1020,7 +1318,13 @@ class App:
                 'action=allow protocol=TCP localport=8787 profile=private' % FW_RULE)
 
     def _on_card_click(self, event):
-        """点卡片里的「手动填地址」提示行：展开 / 收起手动连接地址。"""
+        """点卡片里的「手动填地址」提示行：展开 / 收起手动连接地址。
+
+        一起帮版：卡片已完全折叠时，整条标题都是「展开卡片」热区。
+        """
+        if getattr(self, 'card_collapsed', False):
+            self.toggle_collapse()
+            return
         top = getattr(self, '_card_top', 0) + _px(20)
         rel = event.y - top
         if getattr(self, 'addr_visible', False):
@@ -1038,6 +1342,12 @@ class App:
 
     def _on_card_motion(self, event):
         """鼠标移到「手动填地址」提示行上时变成小手，提示可点。"""
+        if getattr(self, 'card_collapsed', False):
+            try:
+                self.canvas.config(cursor='hand2')
+            except Exception:
+                pass
+            return
         top = getattr(self, '_card_top', 0) + _px(20)
         rel = event.y - top
         if getattr(self, 'addr_visible', False):
@@ -1052,13 +1362,14 @@ class App:
     def _reclip_card(self):
         """只重画信息卡，避免整屏闪一下。"""
         c = getattr(self, 'canvas', None)
-        if c is None or not hasattr(self, '_card_item'):
+        if c is None or not hasattr(self, '_card_item') or getattr(self, 'card_collapsed', False):
             self._draw_canvas()
             return
         stext, scolor = self._status_info()
         card = info_card(_px(438), _px(174), stext, scolor,
                          self._is_lan(), SERVER_URL, TOKEN,
-                         getattr(self, 'addr_visible', False), *self._lan_args())
+                         getattr(self, 'addr_visible', False), *self._lan_args(),
+                         badge='一起帮版')
         self._imgs.append(card)
         c.itemconfig(self._card_item, image=card)
 
@@ -1277,48 +1588,45 @@ class App:
         except Exception:
             self.tray.notify('帮帮豆包', '打开失败，请手动打开：' + folder)
 
-    def on_files_dropped(self, paths):
-        """拖入窗口的文件 -> 复制到 transfer/auto，手机 APP 自动拉取到 Download/helpdoubao。"""
+    def on_files_dropped(self, paths, drop_pt=None):
+        """一起帮版：落在设备图标上=定向发给他；落在空白处=原来的广播行为。"""
+        target = self._hit_device(drop_pt) if drop_pt else None
+        prepared = self._prepare_drop_files(paths)
+        if not prepared:
+            return
+        if target:
+            threading.Thread(target=self._send_prepared_to_device,
+                             args=(prepared, target), daemon=True).start()
+            return
         import shutil
         import time as _t
         ok = 0
         fail = []
         try:
-            os.makedirs(get_auto_dir(), exist_ok=True)
+            auto = get_auto_dir()
+            os.makedirs(auto, exist_ok=True)
         except Exception as e:
             self._notify_msg = '建传输目录失败：' + str(e)
             return
-        for src in paths:
-            if not os.path.exists(src):
-                continue
+        for p, name, is_temp in prepared:
             try:
-                name = os.path.basename(src)
-                name = name.replace('/', '_').replace('\\', '_')
-                if os.path.isdir(name if False else src):
-                    # 目录：打包成 zip
-                    import zipfile
-                    base = os.path.splitext(name)[0]
-                    dest = os.path.join(get_auto_dir(), base + '.zip')
-                    n = 1
-                    while os.path.exists(dest):
-                        dest = os.path.join(get_auto_dir(), base + '_%d.zip' % n); n += 1
-                    with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as zf:
-                        for dp, dns, fns in os.walk(src):
-                            for fn in fns:
-                                fp = os.path.join(dp, fn)
-                                zf.write(fp, os.path.relpath(fp, os.path.dirname(src)))
-                    ok += 1
+                dest = os.path.join(auto, name)
+                if os.path.exists(dest):
+                    stem, ext = os.path.splitext(name)
+                    dest = os.path.join(auto, stem + '_' + str(int(_t.time())) + ext)
+                if is_temp:
+                    shutil.move(p, dest)
                 else:
-                    dest = os.path.join(get_auto_dir(), name)
-                    if os.path.abspath(dest) == os.path.abspath(src):
-                        continue
-                    if os.path.exists(dest):
-                        stem, ext = os.path.splitext(name)
-                        dest = os.path.join(get_auto_dir(), stem + '_' + str(int(_t.time())) + ext)
-                    shutil.copy2(src, dest)
-                    ok += 1
+                    shutil.copy2(p, dest)
+                ok += 1
             except Exception as e:
-                fail.append(os.path.basename(src) + ':' + str(e))
+                fail.append(name + ':' + str(e))
+            finally:
+                if is_temp and os.path.exists(p):
+                    try:
+                        os.unlink(p)
+                    except Exception:
+                        pass
         msg = '已加入 %d 个文件，手机将自动收到' % ok
         if fail:
             msg += '（%d 个失败：%s）' % (len(fail), fail[0][:40])
@@ -1371,7 +1679,7 @@ class App:
         want = not is_autostart_enabled()
         now = set_autostart(want)
         if now == want:
-            self.tray.notify('帮帮豆包（云主机版）',
+            self.tray.notify('帮帮豆包（一起帮版）',
                              '已开启：下次开机自动启动' if now else '已关闭开机自启')
             return now == want
         else:
@@ -1395,6 +1703,8 @@ class App:
             (6, '设置接收文件夹'),
             (7, ('✓ 开机自启（已开启）' if auto else '开机自启（点此开启）')),
             (8, '放行局域网端口（防火墙）'),
+            (9, ('展开连接卡片' if getattr(self, 'card_collapsed', False)
+                 else '折叠连接卡片（显示设备）')),
             (4, '退出'),
         ])
         if sel == 1:
@@ -1411,6 +1721,8 @@ class App:
             self.root.after(0, self.toggle_services)
         elif sel == 8:
             self.root.after(0, self.fix_firewall)
+        elif sel == 9:
+            self.root.after(0, self.toggle_collapse)
         elif sel == 4:
             self.root.after(0, self.quit)
 

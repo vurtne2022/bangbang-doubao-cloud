@@ -85,7 +85,7 @@ if (-not (Test-Path $ks)) {
         -keypass android -keyalg RSA -keysize 2048 -validity 10000 `
         -dname "CN=Android Debug,O=Android,C=US" | Out-Null
 }
-$apk = Join-Path $root ("帮帮豆包_v$verName.apk")
+$apk = Join-Path $root ("帮帮豆包（一起帮版）_v$verName.apk")
 & $jbr -jar (Join-Path $bt "lib\apksigner.jar") sign `
     --ks $ks --ks-pass pass:android --key-pass pass:android `
     --min-sdk-version 21 --out $apk (Join-Path $out "aligned.apk")
