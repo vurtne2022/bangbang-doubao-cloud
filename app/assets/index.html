@@ -50,6 +50,28 @@ body{font-family:var(--font);font-size:15px;color:var(--ink)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffd43b;flex:none}
 .dot.on{background:#69db7c;box-shadow:0 0 0 4px rgba(105,219,124,.16)}
 .dot.off{background:#ff8787;box-shadow:0 0 0 4px rgba(255,135,135,.14)}
+/* ---- 右上角连接状态按钮：圆点 + WiFi + 云朵 + 状态文字 + 展开箭头 ---- */
+button.au-dark-pill{-webkit-appearance:none;appearance:none;cursor:pointer;font-family:inherit;
+  gap:5px;padding:7px 11px;font-size:11.5px;letter-spacing:0;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
+button.au-dark-pill:hover{background:rgba(255,255,255,.22)}
+.au-dark-pill .pill-ic{width:15px;height:15px;flex:none;color:rgba(246,249,255,.30);transition:color .2s}
+.au-dark-pill .pill-ic.on{color:#69db7c;filter:drop-shadow(0 0 3px rgba(105,219,124,.6))}
+.au-dark-pill .pill-ic.ready{color:rgba(246,249,255,.72)}
+.au-dark-pill .pill-ic.off{color:rgba(246,249,255,.30)}
+.au-dark-pill .pill-ic.bad{color:#ff8787}
+.au-dark-pill .pill-chev{width:12px;height:12px;flex:none;opacity:.72;transition:transform .18s}
+.au-dark-pill.open .pill-chev{transform:rotate(180deg)}
+/* ---- 连接设置浮层：点右上角状态按钮才弹出，背景主界面不变动 ---- */
+.conn-overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-start;justify-content:center;
+  padding:58px 14px 24px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.conn-mask{position:absolute;inset:0;background:rgba(6,12,28,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.conn-sheet{position:relative;width:100%;max-width:460px;z-index:1}
+.conn-x{position:absolute;right:6px;top:-5px;z-index:2;width:30px;height:30px;padding:0;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1;
+  background:rgba(20,36,72,.78);color:#fff;border:1px solid rgba(255,255,255,.38);
+  box-shadow:0 4px 12px rgba(0,0,0,.22)}
+.conn-x svg{width:14px;height:14px}
 /* ---- 内容区 ---- */
 .au-page{padding:8px 14px 132px;display:flex;flex-direction:column;gap:10px;position:relative;z-index:1}
 /* ---- 冰玻表面 ---- */
@@ -269,51 +291,20 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
         <div class="au-hd-sub">一起帮版 · 多设备互传</div>
       </div>
     </div>
-    <span class="au-dark-pill"><span class="dot off" id="dot"></span><span>连接状态</span></span>
+    <button type="button" class="au-dark-pill" id="connPill" aria-label="连接状态 / 打开连接设置">
+      <span class="dot off" id="dot"></span>
+      <svg class="pill-ic off" id="icWifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M1.8 8.6a16 16 0 0 1 20.4 0"/><path d="M5 12.2a11 11 0 0 1 14 0"/><path d="M8.4 15.8a6 6 0 0 1 7.2 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor" stroke="none"/>
+      </svg>
+      <svg class="pill-ic off" id="icCloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7.2 18.5h9.6a3.9 3.9 0 0 0 .5-7.77 6.1 6.1 0 0 0-11.6-1.4A3.6 3.6 0 0 0 7.2 18.5z"/>
+      </svg>
+      <span id="connPillText">未连接</span>
+      <svg class="pill-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
   </header>
 
   <main class="au-page">
-    <!-- 连接设置（连上后收起为一行，JS 逻辑保留） -->
-    <section class="card au-glass" id="connCard">
-      <h2><span class="bar"></span>连接设置</h2>
-      <div class="conn-summary" id="connSummary">
-        <span style="color:var(--ok);font-weight:600">● 已连接</span>
-        <span class="v" id="connSummaryUrl"></span>
-        <button class="edit" id="btnEditConn">更改</button>
-      </div>
-      <div id="connFields">
-        <label>桥接服务地址（带 http:// 或 https://）</label>
-        <input type="text" id="srv" placeholder="https://doubao.postrock.cc.cd">
-        <label>访问令牌 Token</label>
-        <input type="text" id="tok" placeholder="粘贴配对令牌">
-      </div>
-      <div class="row" id="linkRow" style="margin-top:10px;align-items:center;gap:10px;flex-wrap:wrap">
-        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">当前链路</span>
-        <span id="linkNow" style="font-size:13px;font-weight:600;flex:1;min-width:120px">—</span>
-        <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:13px;flex:0 0 auto;color:var(--muted)">
-          <input type="checkbox" id="autoSw" style="width:auto;margin:0"> 自动切换
-        </label>
-      </div>
-      <div class="row" id="devRow" style="margin-top:10px;align-items:center;gap:8px;flex-wrap:wrap">
-        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">我的设备</span>
-        <span id="myDevName" style="font-size:13px;font-weight:600;flex:1;min-width:90px">—</span>
-        <button class="ghost" id="btnRename" style="flex:0 0 auto;padding:6px 12px;font-size:12px">改名</button>
-        <span id="devCount" style="font-size:12px;color:var(--muted);flex:0 0 auto">—</span>
-      </div>
-      <div class="row hidden" id="devRenameRow" style="margin-top:8px;gap:8px">
-        <input type="text" id="devNameInput" placeholder="给这台手机起个名字" style="flex:1;min-width:120px">
-        <button class="primary" id="btnSaveDevName" style="flex:0 0 auto">保存</button>
-      </div>
-      <div class="row conn-btns" id="connBtns" style="margin-top:12px">
-        <button class="primary" id="btnSave">保存并连接</button>
-        <button class="ghost" id="btnTest">测试连接</button>
-        <button class="ghost" id="btnScan">扫码配置</button>
-        <button class="ghost" id="btnLan">重新探测网络</button>
-      </div>
-      <div class="note" id="connNote">扫码配置：扫码电脑端「帮帮豆包」显示的二维码，自动填入地址和令牌。也可手动填写。</div>
-      <div class="note" id="lanHint">自动切换开启时：连同一个 WiFi 会自动走局域网（更快、不耗流量），离开 WiFi 自动回落云主机，不用手动改地址。</div>
-    </section>
-
     <!-- 对话 -->
     <div id="tab-dialog">
       <section class="card au-glass">
@@ -477,6 +468,55 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
   </div>
 </div>
 
+<!-- 连接设置浮层：整张卡片收进右上角「连接状态」按钮，只有点按钮才弹出；背景主界面不变动 -->
+<div id="connOverlay" class="conn-overlay hidden">
+  <div class="conn-mask" id="connMask"></div>
+  <div class="conn-sheet">
+    <button type="button" class="conn-x" id="btnConnClose" aria-label="收起连接设置">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <section class="card au-glass" id="connCard">
+      <h2><span class="bar"></span>连接设置</h2>
+      <div class="conn-summary" id="connSummary">
+        <span style="color:var(--ok);font-weight:600">● 已连接</span>
+        <span class="v" id="connSummaryUrl"></span>
+        <button class="edit" id="btnEditConn">更改</button>
+      </div>
+      <div id="connFields">
+        <label>桥接服务地址（带 http:// 或 https://）</label>
+        <input type="text" id="srv" placeholder="https://doubao.postrock.cc.cd">
+        <label>访问令牌 Token</label>
+        <input type="text" id="tok" placeholder="粘贴配对令牌">
+      </div>
+      <div class="row" id="linkRow" style="margin-top:10px;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">当前链路</span>
+        <span id="linkNow" style="font-size:13px;font-weight:600;flex:1;min-width:120px">—</span>
+        <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:13px;flex:0 0 auto;color:var(--muted)">
+          <input type="checkbox" id="autoSw" style="width:auto;margin:0"> 自动切换
+        </label>
+      </div>
+      <div class="row" id="devRow" style="margin-top:10px;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted);flex:0 0 auto">我的设备</span>
+        <span id="myDevName" style="font-size:13px;font-weight:600;flex:1;min-width:90px">—</span>
+        <button class="ghost" id="btnRename" style="flex:0 0 auto;padding:6px 12px;font-size:12px">改名</button>
+        <span id="devCount" style="font-size:12px;color:var(--muted);flex:0 0 auto">—</span>
+      </div>
+      <div class="row hidden" id="devRenameRow" style="margin-top:8px;gap:8px">
+        <input type="text" id="devNameInput" placeholder="给这台手机起个名字" style="flex:1;min-width:120px">
+        <button class="primary" id="btnSaveDevName" style="flex:0 0 auto">保存</button>
+      </div>
+      <div class="row conn-btns" id="connBtns" style="margin-top:12px">
+        <button class="primary" id="btnSave">保存并连接</button>
+        <button class="ghost" id="btnTest">测试连接</button>
+        <button class="ghost" id="btnScan">扫码配置</button>
+        <button class="ghost" id="btnLan">重新探测网络</button>
+      </div>
+      <div class="note" id="connNote">扫码配置：扫码电脑端「帮帮豆包」显示的二维码，自动填入地址和令牌。也可手动填写。</div>
+      <div class="note" id="lanHint">自动切换开启时：连同一个 WiFi 会自动走局域网（更快、不耗流量），离开 WiFi 自动回落云主机，不用手动改地址。</div>
+    </section>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -575,12 +615,32 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     return '云主机中转';
   }
 
+  // 右上角状态按钮：WiFi / 云朵双图标分别反映「局域网直连」「云主机中转」两条链路。
+  // on=正在走这条（亮绿实心）、ready=可用但未启用（淡白）、off=不可用（暗灰）、bad=有地址却连不上（红）。
+  function pillState(){
+    if(!connOk){
+      var bad=!!server;                       // 配过地址却没连上 = 异常；从没配过 = 未连接
+      return {wifi:bad?'bad':'off',cloud:bad?'bad':'off',text:bad?'连接失败':'未连接'};
+    }
+    if(linkKind==='lan') return {wifi:'on',cloud:(wanBase?'ready':'off'),text:'已连接'};
+    return {wifi:((onWifi()&&lanBase)?'ready':'off'),cloud:'on',text:'已连接'};
+  }
+  function renderConnPill(){
+    try{
+      var st=pillState(), w=$('icWifi'), cl=$('icCloud'), tx=$('connPillText');
+      if(w)w.setAttribute('class','pill-ic '+st.wifi);
+      if(cl)cl.setAttribute('class','pill-ic '+st.cloud);
+      if(tx)tx.textContent=st.text;
+    }catch(e){}
+  }
+
   function renderLink(){
     try{
       var el=$('linkNow');
       if(el){ el.textContent=linkLabel(); el.style.color=(linkKind==='lan')?'var(--ok)':''; }
       var cb=$('autoSw'); if(cb) cb.checked=!!autoSwitch;
     }catch(e){}
+    renderConnPill();      // 切链路时状态按钮的 WiFi / 云朵图标同步刷新
   }
 
   // 切链路：同时把候选地址记到对应的槽位，下次开机直接复用
@@ -661,7 +721,8 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     _autoTimer=setInterval(autoTick, 12000);
     setTimeout(autoTick, 1500);
   }
-  function setDot(on){var d=$('dot');d.className='dot '+(on?'on':'off');}
+  var connOk=false;
+  function setDot(on){connOk=!!on;var d=$('dot');d.className='dot '+(on?'on':'off');renderConnPill();}
   function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 
   // 一起帮版：所有「发到手机」的文件统一落到这个固定目录（之前约定的 helpdoubao）
@@ -711,13 +772,32 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     autoTimer=setInterval(pollAuto,5000);
   }
 
-  // 连接设置：连上后收起为一行，点「更改」再展开
-  function collapseConn(on){
-    var c=$('connCard');
-    if(on){$('connSummaryUrl').textContent=base();c.classList.add('collapsed');}
-    else{c.classList.remove('collapsed');}
+  // 连接设置：整张卡片收进右上角「连接状态」按钮的浮层里。
+  // on=true → 收起浮层（连接成功后自动调用）；on=false → 打开浮层并展开完整设置。
+  function collapseConn(on){ on?closeConnPanel():openConnPanel(); }
+  function closeConnPanel(){
+    var ov=$('connOverlay'), c=$('connCard'), p=$('connPill');
+    if(ov)ov.classList.add('hidden');
+    if(c)c.classList.remove('collapsed');   // 下次点开直接是完整可编辑表单
+    if(p)p.classList.remove('open');
+    renderConnPill();
   }
-  $('btnEditConn').onclick=function(){collapseConn(false);};
+  function openConnPanel(){
+    var ov=$('connOverlay'), c=$('connCard'), p=$('connPill');
+    if(c)c.classList.remove('collapsed');
+    if(ov)ov.classList.remove('hidden');
+    if(p)p.classList.add('open');
+    renderLink();
+    renderConnPill();
+  }
+  // 强绑定：只有点右上角状态按钮（或浮层里的关闭/遮罩）才开合，连接变化不会自己弹出来
+  $('connPill').onclick=function(){
+    var ov=$('connOverlay');
+    collapseConn(!!(ov && !ov.classList.contains('hidden')));
+  };
+  $('connMask').onclick=function(){closeConnPanel();};
+  $('btnConnClose').onclick=function(){closeConnPanel();};
+  $('btnEditConn').onclick=function(){openConnPanel();};
 
   function api(path, opts){
     if(!server){toast('请先填写桥接服务地址');return Promise.reject(new Error('no server'));}
@@ -981,7 +1061,8 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       toast('连接成功');collapseConn(true);loadFiles();loadCmds();loadTransfer();startAutoPoll();loadConvList();
       if(autoSwitch && linkKind!=='lan') setTimeout(autoTick, 800);   // 连上云端后顺手看看能不能走 WiFi
     }).catch(function(e){
-      setDot(false);collapseConn(false);
+      // 连不上也不自动弹浮层：只把状态按钮标成「连接失败」，用户想改配置自己点开
+      setDot(false);
       var msg=(e&&e.message)||'未知错误';
       var hint=msg;
       if(msg.indexOf('Failed to fetch')>=0||msg.indexOf('NetworkError')>=0){
@@ -1647,14 +1728,16 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     };
   });
 
-  // ---- 一起帮版 v3.7：所有卡片右上角收起按钮 ----
-  // 默认全部折叠；「设备之间互传」「连接设置」是例外，保持展开可直接操作。
+  // ---- 一起帮版：所有卡片右上角收起按钮 ----
+  // 默认全部折叠；只有「设备之间互传」保持展开。
+  // 「连接设置」已收进右上角「连接状态」按钮的浮层，不参与卡片折叠。
   // 用户手动展开过的卡片会记住（localStorage 值为 '0'），其余一律折到只剩标题。
-  var CARD_KEEP_OPEN={devShareCard:1,connCard:1};
+  var CARD_KEEP_OPEN={devShareCard:1};
   function initCardFolds(){
     var cards=document.querySelectorAll('.card');
     for(var i=0;i<cards.length;i++)(function(card,idx){
       if(card.classList.contains('hidden'))return;   // 已停用的功能卡不参与
+      if(card.id==='connCard')return;               // 已收进右上角状态按钮
       var h2=null;
       for(var k=0;k<card.children.length;k++){
         if(card.children[k].tagName==='H2'){h2=card.children[k];break;}
@@ -1665,10 +1748,9 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       btn.setAttribute('aria-label','收起卡片');
       btn.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
       card.insertBefore(btn,h2.nextSibling);
-      var isConn=(card.id==='connCard');
       var key='db_card_fold_'+(card.id||idx);
-      function folded(){return isConn?card.classList.contains('collapsed'):card.classList.contains('folded');}
-      if(!isConn&&!CARD_KEEP_OPEN[card.id]){
+      function folded(){return card.classList.contains('folded');}
+      if(!CARD_KEEP_OPEN[card.id]){
         var opened=false;
         try{opened=(localStorage.getItem(key)==='0');}catch(e){}
         if(!opened)card.classList.add('folded');
@@ -1676,8 +1758,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
       btn.onclick=function(e){
         e.stopPropagation();
         var on=!folded();
-        if(isConn)collapseConn(on);
-        else card.classList.toggle('folded',on);
+        card.classList.toggle('folded',on);
         btn.setAttribute('aria-label',on?'展开卡片':'收起卡片');
         try{localStorage.setItem(key,on?'1':'0');}catch(e2){}
       };
@@ -1685,6 +1766,7 @@ img.shot{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.9);cur
     })(cards[i],i);
   }
   initCardFolds();
+  renderLink();          // 初始化状态按钮的 WiFi / 云朵图标与当前链路文字
 
   if(server)testConn();
   devStart();          // 一起帮版：注册设备 + 心跳 + 收件箱轮询
